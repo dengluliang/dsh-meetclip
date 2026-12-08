@@ -50,6 +50,7 @@
   ],
   "scripts": {
     "build:client": "node build/build-client.mjs",
+    "clean": "node build/clean.mjs",
     "test": "node --test tests/*.test.mjs",
     "pack:tgz": "npm pack --pack-destination dist",
     "release": "node build/release.mjs"

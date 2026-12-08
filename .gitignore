@@ -22,10 +22,11 @@ data/
 *.pyo
 .venv/
 
-# Generated preview bundles and screenshots
+# Generated preview bundles and screenshots (npm run clean 可一次性清掉)
 build/*-preview.js
 build/*.png
 build/**/*.png
+build/journey-shots/
 client.js.bak-*
 *.tmp
 
