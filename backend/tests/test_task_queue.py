@@ -65,6 +65,7 @@ class TaskQueueTests(unittest.TestCase):
             patch.dict(self.capture.DEPS, {"ffmpeg": "/usr/bin/true"}),
             patch.object(self.link, "preview", return_value={"ok": True, "normalized_url": "https://youtu.be/test",
                                                            "platform": "youtube", "title": "链接视频"}),
+            patch("asr_engines.ready", return_value=True),
         ]
         for p in self.patches:
             p.start()

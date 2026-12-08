@@ -347,6 +347,11 @@ class MeetingTask(CaptureTask):
                     pass
                 self.emit("error", text=str(e))
         finally:
+            cloud_run = getattr(self, "_cloud_run", None)
+            if cloud_run:
+                cloud_transcription.cleanup_chunk_audio(sid, cloud_run)
+            from cards import sync_cards_later
+            sync_cards_later()
             wav.unlink(missing_ok=True)
             self.finished.set()
             scheduler.release(sid, self)

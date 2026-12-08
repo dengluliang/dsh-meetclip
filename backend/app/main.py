@@ -14,6 +14,7 @@ import auth
 import backup
 import capture
 import cloud_transcription
+import cards
 import link_video
 import minutes
 import scheduler
@@ -54,10 +55,13 @@ async def lifespan(_app: FastAPI):
     scheduler.start()
     minutes.start()
     backup.recover_stale()
+    if os.environ.get("MEETCLIP_SWEEP_CHUNK_AUDIO") == "1":
+        cloud_transcription.sweep_orphan_audio()
     yield
     # App 退出：停止正在进行的采集，保存已写入的媒体（TS→MP4），未完成的转写下次可补
     backup.shutdown()
     minutes.shutdown()
+    cards.cancel_cards_sync()
     scheduler.shutdown()
     link_video.shutdown(timeout=8)
     capture.shutdown_all(timeout=8)

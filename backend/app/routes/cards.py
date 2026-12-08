@@ -36,13 +36,15 @@ def upsert_doc_card(req: DocCardReq):
     由 Host 抓取，meta 里带站点、作者、发布时间和摘要。
     """
     try:
-        return {"ok": True, **cards.upsert_doc_card(
+        result = cards.upsert_doc_card(
             req.url,
             title=req.title,
             content=req.content,
             document_id=req.document_id,
             revision=str(req.revision or ""),
             meta=req.meta,
-        )}
+        )
+        cards.sync_cards_later()
+        return {"ok": True, **result}
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc

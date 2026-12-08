@@ -30,17 +30,17 @@ test('installs a tagged stylesheet and removes it on dispose', () => {
 
 test('built client contains the stylesheet and direct injection code', async () => {
   const client = await readFile(new URL('../client.js', import.meta.url), 'utf8')
-  assert.match(client, /\.mc-root\s*\{/)
-  assert.match(client, /dataset\.meetclip = "styles"/)
-  assert.doesNotMatch(client, /typeof styles === "undefined"/)
+  assert.match(client, /\.mc-root \{[\s\S]*?display: flex;/)
+  assert.match(client, /dataset\.meetclip="styles"/)
+  assert.doesNotMatch(client, /typeof styles==="undefined"/)
 })
 
 // 设置插槽渲染在 .mc-root 之外，会继承 DSH 设置弹层的字号；
 // 该容器必须自己钉住基准字号，辅助文字也必须显式给 size，否则会变大字。
 test('settings slot pins its own typography', async () => {
   const client = await readFile(new URL('../client.js', import.meta.url), 'utf8')
-  assert.match(client, /\.mc-settings-shell\s*\{[^}]*font-size:\s*\d/)
-  assert.match(client, /\.mc-settings-panel \.mc-foot-meta\s*\{[^}]*font-size:\s*12px/)
+  assert.match(client, /\.mc-settings-shell \{[^}]*font-size: 12\.5px/)
+  assert.match(client, /\.mc-settings-panel \.mc-foot-meta \{[^}]*font-size: 12px/)
 })
 
 // 便利签 / 待办 / 图片卡的「删除」与记录卡共用同一套右上角胶囊：同样内缩、悬停才出现。

@@ -24,6 +24,11 @@ DEFAULT_URL = ""
 DEFAULT_MODEL = ""
 ASR_CUSTOM_ACCOUNT = "asr_custom"
 KEYCHAIN_SERVICE = "cn.meetclip.asr"
+_CREDENTIAL_TTL = 300.0
+_credential_lock = threading.RLock()
+_credential_cache = {}
+_HTTP_CLIENT = None
+_http_client_lock = threading.Lock()
 
 
 class Cancelled(Exception):
@@ -195,6 +200,15 @@ def keychain():
 
 
 def credential(account="mimo", value=None, delete=False):
+    account = str(account)
+    with _credential_lock:
+        if delete or value is not None:
+            _credential_cache.pop(account, None)
+        elif account in _credential_cache:
+            expires, cached = _credential_cache[account]
+            if time.monotonic() < expires:
+                return cached
+            _credential_cache.pop(account, None)
     try:
         vault = keychain()
         if delete:
@@ -204,11 +218,35 @@ def credential(account="mimo", value=None, delete=False):
         if value is not None:
             vault.set_password(KEYCHAIN_SERVICE, account, value)
             return None
-        return vault.get_password(KEYCHAIN_SERVICE, account)
+        password = vault.get_password(KEYCHAIN_SERVICE, account)
+        with _credential_lock:
+            _credential_cache[account] = (time.monotonic() + _CREDENTIAL_TTL, password)
+        return password
     except ProviderError:
         raise
     except Exception:
         raise ProviderError("无法访问 macOS 钥匙串，请检查系统授权") from None
+
+
+def _http_client():
+    global _HTTP_CLIENT
+    with _http_client_lock:
+        if _HTTP_CLIENT is None or _HTTP_CLIENT.is_closed:
+            import httpx
+            _HTTP_CLIENT = httpx.Client(
+                timeout=httpx.Timeout(30, connect=8), follow_redirects=False,
+                limits=httpx.Limits(max_keepalive_connections=4, max_connections=8))
+        return _HTTP_CLIENT
+
+
+def _close_http_client(client):
+    global _HTTP_CLIENT
+    with _http_client_lock:
+        if _HTTP_CLIENT is client:
+            try:
+                client.close()
+            finally:
+                _HTTP_CLIENT = None
 
 
 def validate_config(provider, base_url=DEFAULT_URL, model=DEFAULT_MODEL):
@@ -392,7 +430,7 @@ class CloudASRProvider:
             metrics.append(result.metrics)
         return Recognition("".join(text_parts), metrics={"requests": metrics})
 
-    def _request(self, encoded, key, language, cancel, on_partial):
+    def _request(self, encoded, key, language, cancel, on_partial, _auth_retry=False):
         import httpx
         payload = {"model": wire_model(self.config["model"]), "messages": [{"role": "user", "content": [{
             "type": "input_audio", "input_audio": {"data": "data:audio/wav;base64," + encoded}}]}],
@@ -403,13 +441,16 @@ class CloudASRProvider:
             ASR_GATE.wait(cancel)
             started = time.monotonic()
             text, first, finish_reason, terminal = "", None, None, False
+            error = None
+            client = None
+            request_key = key
             # 每积累 400 字检查一次：整段只有 `<chinese>` 之类的标记就立刻掐断，既是空片段，
             # 也省掉模型把标记刷到输出上限的那一整段请求。
             checked = 0
             try:
-                with httpx.Client(timeout=httpx.Timeout(30, connect=8), follow_redirects=False) as client:
-                    with client.stream("POST", self.config["base_url"] + "/chat/completions",
-                                       headers={"Authorization": "Bearer " + key}, json=payload) as response:
+                client = _http_client()
+                with client.stream("POST", self.config["base_url"] + "/chat/completions",
+                                       headers={"Authorization": "Bearer " + request_key}, json=payload) as response:
                         if response.status_code != 200:
                             code = response.status_code
                             if code == 429:
@@ -484,9 +525,23 @@ class CloudASRProvider:
             except Cancelled:
                 raise
             except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+                if client is not None:
+                    _close_http_client(client)
                 error = ProviderError("云端语音网络连接或响应解析失败，请检查网络或代理", retryable=True)
             except ProviderError as exc:
                 error = exc
+                if exc.fatal and not _auth_retry and not self.config.get("api_key"):
+                    with _credential_lock:
+                        _credential_cache.pop(self._account(), None)
+                    try:
+                        refreshed = credential(self._account())
+                    except ProviderError:
+                        refreshed = None
+                    if refreshed and refreshed != request_key:
+                        on_partial("")
+                        return self._request(encoded, refreshed, language, cancel, on_partial, _auth_retry=True)
+            if error is None:
+                continue
             if not error.retryable or attempt == 4:
                 raise error from None
             # A retry replaces the same preview instead of appending to its interrupted text.

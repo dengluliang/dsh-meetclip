@@ -171,6 +171,7 @@ def sticky_notes_create(req: StickyNoteReq):
     checked = (checked + [False] * total)[:total] if kind == "todo" else []
     note = db.create_sticky_note(text, kind, checked, max(0, min(10000, req.x)), max(0, min(10000, req.y)))
     note["checked"] = checked
+    schedule_card_sync()
     return note
 
 
@@ -195,13 +196,19 @@ def sticky_notes_update(note_id: str, req: StickyNoteReq):
             note["checked"] = json.loads(note.get("checked") or "[]")
         except Exception:
             note["checked"] = []
+        schedule_card_sync()
     return note
 
 
 @router.delete("/api/sticky-notes/{note_id}")
 def sticky_notes_delete(note_id: str):
     db.delete_sticky_note(note_id)
+    schedule_card_sync()
     return {"ok": True}
+
+
+def schedule_card_sync():
+    cards.sync_cards_later()
 
 
 BOARD_IMAGE_MAX = 25 * 1024 * 1024
@@ -362,6 +369,7 @@ async def board_images_create(file: UploadFile = File(...), x: float = Form(0), 
         if height <= 0:
             height = measured_height
     row = db.create_board_image(image_id, rel, width, height, max(0, x), max(0, y))
+    schedule_card_sync()
     return row
 
 
@@ -392,6 +400,7 @@ def board_image_delete(image_id: str):
             p.unlink()
     except Exception:
         pass
+    schedule_card_sync()
     return {"ok": True}
 
 
@@ -467,6 +476,7 @@ def create_session(req: CreateReq):
     else:
         title = title or f"未命名 {time.strftime('%m-%d %H:%M')}"
     db.create_session(sid, title, req.url)
+    schedule_card_sync()
     db.update_meta(sid, asr_engine=config)
     if req.calendar_event_id:
         calendar_service.link(req.calendar_event_id, sid)
@@ -587,6 +597,7 @@ def trash_session(sid: str):
 @router.delete("/api/sessions/{sid}")
 def delete_session(sid: str):
     trash_session(sid)
+    schedule_card_sync()
     return {"ok": True}
 
 
@@ -613,6 +624,8 @@ def batch_delete(req: BatchDeleteReq):
             deleted.append(sid)
         except HTTPException as exc:
             failed.append({"id": sid, "message": exc.detail})
+    if deleted:
+        schedule_card_sync()
     return {"ok": not failed, "count": len(deleted), "deleted": deleted, "failed": failed}
 
 
@@ -628,6 +641,7 @@ def rename_session(sid: str, req: RenameReq):
         raise HTTPException(400, "标题不能为空")
     require_session(sid)
     db.update_session(sid, title=title)
+    schedule_card_sync()
     return {"ok": True, "title": title}
 
 
@@ -668,6 +682,7 @@ def update_notes(sid: str, req: NotesReq):
     """独立保存会议、直播和视频笔记，避免处理进度或发言人更新覆盖用户内容。"""
     require_session(sid)
     version = db.save_record_notes(sid, req.notes, req.version)
+    schedule_card_sync()
     return {"ok": True, "notes_version": version}
 
 
@@ -861,7 +876,9 @@ def add_mark(sid: str, req: MarkReq):
     require_session(sid)
     if req.ts < 0:
         raise HTTPException(400, "时间点不能为负数")
-    return {"id": db.add_mark(sid, req.ts, req.note)}
+    result = {"id": db.add_mark(sid, req.ts, req.note)}
+    schedule_card_sync()
+    return result
 
 
 @router.patch("/api/marks/{mark_id}")
@@ -871,6 +888,7 @@ def update_mark(mark_id: int, req: MarkReq):
     if not db.one("SELECT id FROM marks WHERE id=?", (mark_id,)):
         raise HTTPException(404, "标记不存在")
     db.update_mark(mark_id, req.note)
+    schedule_card_sync()
     return {"ok": True}
 
 
@@ -879,6 +897,7 @@ def del_mark(mark_id: int):
     if not db.one("SELECT id FROM marks WHERE id=?", (mark_id,)):
         raise HTTPException(404, "标记不存在")
     db.delete_mark(mark_id)
+    schedule_card_sync()
     return {"ok": True}
 
 

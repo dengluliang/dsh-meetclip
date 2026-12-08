@@ -15,6 +15,7 @@ import capture
 import packs
 import scheduler
 from database import db
+import cards
 from routes.common import HINT_ASR, HINT_FFMPEG, require_session
 from routes.sessions import (IMPORT_HINT, IMPORT_RE, check_import_batch_space,
                              check_import_size, is_running)
@@ -67,6 +68,7 @@ def _queue_import(path: Path, title: str, config, language: str, hotwords: str,
     params = {"language": language, "hotwords": str(hotwords or "").strip()}
     db.create_session(sid, str(title or "").strip() or path.stem, "", source_type="import",
                       platform="local", kind="meeting")
+    cards.sync_cards_later()
     if calendar_event_id:
         import calendar_service
         calendar_service.link(calendar_event_id, sid)

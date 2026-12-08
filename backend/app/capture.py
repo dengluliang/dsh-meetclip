@@ -723,10 +723,14 @@ class CaptureTask:
                 self.emit("error", text=str(e))
         finally:
             self.capturing = False
+            if self._cloud_run:
+                cloud_transcription.cleanup_chunk_audio(sid, self._cloud_run)
             try:
                 (session_dir(sid) / "preview.jpg").unlink(missing_ok=True)
             except Exception:
                 pass
+            from cards import sync_cards_later
+            sync_cards_later()
             self.finished.set()
             _unregister(self)
 
@@ -1648,7 +1652,7 @@ class CaptureTask:
                     self._staged.append((start, end, text))
                 else:
                     db.add_transcript(self.sid, start, end, text)
-                self.emit("transcript", start=start, end=end, text=text)
+                self.emit("transcript", start=start, end=end, text=text, staged=self._staged is not None)
         if self.cancel_flag.is_set():
             return
         if skipped:

@@ -5,13 +5,17 @@
  * 引擎启动、DSH 工作区创建、以及一个低频定时器。客户端 @ 菜单打开时也会
  * 走 /api/cards 触发一次节流同步，所以这里不做阻塞式轮询。
  */
-const DEFAULT_INTERVAL_MS = 60_000
+const DEFAULT_INTERVAL_MS = 600_000
+const WRITE_DEBOUNCE_MS = 2000
 
 export class CardSyncManager {
   constructor(runtime, { intervalMs = DEFAULT_INTERVAL_MS } = {}) {
     this.runtime = runtime
     this.intervalMs = intervalMs
     this.timer = null
+    this.writeTimer = null
+    this.syncPromise = null
+    this.syncAgain = false
     this.unsupported = false
     this.last = { at: 0, ok: null, error: '', result: null }
   }
@@ -22,6 +26,15 @@ export class CardSyncManager {
       this.sync().catch(() => {})
     }, this.intervalMs)
     this.timer.unref?.()
+  }
+
+  scheduleWriteSync() {
+    if (this.writeTimer) clearTimeout(this.writeTimer)
+    this.writeTimer = setTimeout(() => {
+      this.writeTimer = null
+      this.sync().catch(() => {})
+    }, WRITE_DEBOUNCE_MS)
+    this.writeTimer.unref?.()
   }
 
   stop() {
@@ -52,6 +65,21 @@ export class CardSyncManager {
    * @returns {Promise<object>} backend 的同步结果，或 {skipped}。
    */
   async sync({ force = false } = {}) {
+    if (this.syncPromise) {
+      this.syncAgain = true
+      return this.syncPromise
+    }
+    this.syncPromise = this._sync({ force }).finally(() => {
+      this.syncPromise = null
+      if (this.syncAgain) {
+        this.syncAgain = false
+        this.sync().catch(() => {})
+      }
+    })
+    return this.syncPromise
+  }
+
+  async _sync({ force = false } = {}) {
     if (this.unsupported) return { skipped: 'unsupported' }
     const state = this.runtime?.backend?.state
     if (!['running', 'starting'].includes(state)) {
@@ -77,6 +105,8 @@ export class CardSyncManager {
 
   dispose() {
     this.stop()
+    if (this.writeTimer) clearTimeout(this.writeTimer)
+    this.writeTimer = null
   }
 }
 

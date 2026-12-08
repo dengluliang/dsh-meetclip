@@ -103,12 +103,134 @@ export function groupSessions(sessions) {
   return groups.filter((group) => group.items.length > 0)
 }
 
-export function mergeTranscripts(detail) {
+function transcriptOrder(a, b) {
+  const difference = Number(a?.start) - Number(b?.start)
+  if (difference) return difference
+  if (typeof a?.id === 'number' && typeof b?.id === 'number') return a.id - b.id
+  return 0
+}
+
+export function patchTranscriptOverlay(current, payload) {
+  const kind = payload?.kind
+  if (kind === 'transcript_reset') {
+    return { rows: new Map(), partials: new Map() }
+  }
+  if (!['transcript_partial', 'transcript_chunk_done', 'transcript'].includes(kind)) {
+    return current || { rows: new Map(), partials: new Map() }
+  }
+
+  const rows = new Map(current?.rows || [])
+  const partials = new Map(current?.partials || [])
+  const chunkId = String(payload.chunk_id ?? payload.event_id ?? `transcript:${Number(payload.start) || 0}`)
+  if (kind === 'transcript' && !payload.chunk_id) {
+    const text = String(payload.text || '')
+    if (text.trim()) {
+      rows.set(chunkId, {
+        id: `transcript-${chunkId}`,
+        chunk_id: chunkId,
+        staged: Boolean(payload.staged),
+        start: Number(payload.start) || 0,
+        end: Number(payload.end) || 0,
+        text,
+        speaker: null
+      })
+    }
+    return { rows, partials }
+  }
+  if (kind === 'transcript_partial') {
+    if (rows.has(chunkId)) return current || { rows, partials }
+    partials.set(chunkId, {
+      chunk_id: chunkId,
+      start: Number(payload.start) || 0,
+      end: Number(payload.end) || 0,
+      text: String(payload.text || '')
+    })
+  } else {
+    partials.delete(chunkId)
+    const text = String(payload.text || '')
+    if ((kind === 'transcript' || !payload.staged) && text.trim()) {
+      rows.set(chunkId, {
+        id: `${kind === 'transcript' ? 'transcript' : 'chunk'}-${chunkId}`,
+        chunk_id: chunkId,
+        staged: kind === 'transcript' && Boolean(payload.staged),
+        start: Number(payload.start) || 0,
+        end: Number(payload.end) || 0,
+        text,
+        speaker: null
+      })
+    }
+  }
+  return { rows, partials }
+}
+
+export function reconcileTranscriptOverlay(overlay, detail) {
+  if (!overlay || !detail) return overlay || { rows: new Map(), partials: new Map() }
+  const stored = Array.isArray(detail.transcripts) ? detail.transcripts : []
+  const previews = Array.isArray(detail.transcript_previews) ? detail.transcript_previews : []
+  const storedAt = (start) => stored.some((row) => Math.abs(Number(row.start) - Number(start)) < 0.001)
+  const previewChunks = new Set(previews.map((part) => String(part.chunk_id || '')))
+  let changed = false
+  const rows = new Map(overlay.rows || [])
+  const partials = new Map(overlay.partials || [])
+
+  for (const [chunkId, row] of rows) {
+    if (storedAt(row.start)) {
+      rows.delete(chunkId)
+      changed = true
+    }
+  }
+  for (const [chunkId, part] of partials) {
+    if (storedAt(part.start) || previewChunks.has(chunkId)) {
+      partials.delete(chunkId)
+      changed = true
+    }
+  }
+  return changed ? { rows, partials } : overlay
+}
+
+export function preserveTranscriptIdentity(previous, next) {
+  if (!next || !Array.isArray(next.transcripts) || !previous || !Array.isArray(previous.transcripts)) return next
+  const previousById = new Map(previous.transcripts.map((row) => [String(row.id), row]))
+  const transcripts = next.transcripts.map((row) => {
+    const prior = previousById.get(String(row.id))
+    if (!prior) return row
+    const keys = Object.keys(row)
+    if (keys.length === Object.keys(prior).length && keys.every((key) => prior[key] === row[key])) return prior
+    return row
+  })
+  return { ...next, transcripts }
+}
+
+export function mergeTranscripts(detail, extra = {}) {
   if (!detail) return []
-  const saved = Array.isArray(detail.transcripts) ? detail.transcripts : []
-  const previews = (Array.isArray(detail.transcript_previews) ? detail.transcript_previews : [])
+  const stored = Array.isArray(detail.transcripts) ? detail.transcripts : []
+  const pending = Array.isArray(extra.rows) ? extra.rows : []
+  const pendingRows = pending.filter((row) => row.staged || !stored.some((saved) =>
+    Math.abs(Number(saved.start) - Number(row.start)) < 0.001))
+  const baseStored = pendingRows.some((row) => row.staged)
+    ? stored.filter((saved) => !pendingRows.some((row) => row.staged &&
+      ((Number(saved.start) < Number(row.end) && Number(row.start) < Number(saved.end)) ||
+        Math.abs(Number(saved.start) - Number(row.start)) < 0.001)))
+    : stored
+  const saved = pendingRows.length ? [...baseStored, ...pendingRows] : stored
+  const pendingChunks = new Set(pendingRows.map((row) => String(row.chunk_id || '')))
+  const pendingStarts = pendingRows.map((row) => Number(row.start))
+  const snapshotPreviews = Array.isArray(detail.transcript_previews) ? detail.transcript_previews : []
+  const extraPreviews = Array.isArray(extra.partials) ? extra.partials : []
+  const previewByChunk = new Map()
+  for (const part of snapshotPreviews) {
+    const chunkId = String(part.chunk_id || '')
+    if (pendingChunks.has(chunkId) || pendingStarts.some((start) => Math.abs(start - Number(part.start)) < 0.001)) continue
+    previewByChunk.set(chunkId || `snapshot-${previewByChunk.size}`, part)
+  }
+  for (const part of extraPreviews) {
+    const chunkId = String(part.chunk_id || '')
+    if (pendingChunks.has(chunkId)) continue
+    previewByChunk.set(chunkId || `overlay-${previewByChunk.size}`, part)
+  }
+  const previews = [...previewByChunk.values()]
     .filter((part) => (part.text || '').trim().length > 0)
-  if (previews.length === 0) return saved
+  if (previews.length === 0) return pendingRows.length ? saved.sort(transcriptOrder) : stored
   const overlaps = (row, part) =>
     (row.start < part.end && part.start < row.end) || Math.abs(row.start - part.start) < 0.001
   const recording = detail.recording || detail.processing
@@ -126,7 +248,7 @@ export function mergeTranscripts(detail) {
     speaker: part.speaker || null,
     preview: true
   }))
-  return [...keptSaved, ...mapped].sort((a, b) => (a.start === b.start ? a.id - b.id : a.start - b.start))
+  return [...keptSaved, ...mapped].sort(transcriptOrder)
 }
 
 export function speakerName(detail, raw) {

@@ -1,6 +1,6 @@
 {
   "name": "@meetclip/dsh-meetclip",
-  "version": "0.9.25",
+  "version": "0.9.26",
   "type": "module",
   "description": "MeetClip for DeepSeek Harness: capture live streams, videos and meetings, transcribe them, take timestamped notes and search the local library.",
   "license": "MIT",
@@ -33,6 +33,8 @@
   "files": [
     "index.js",
     "client.js",
+    "client-hls.js",
+    "client-qrcode.js",
     "src/**/*.js",
     "skills/**/*",
     "cordis.patch.yml",

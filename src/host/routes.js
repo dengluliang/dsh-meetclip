@@ -1,4 +1,6 @@
 import path from 'node:path'
+import fs from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { jsonResponse, readJsonBody, requireBrowser } from './http.js'
 import { readLogTail } from './config.js'
 import { openFullDiskAccess, openTarget, openUrl, pickFile, receiveUpload, revealPath, revealSession } from './files.js'
@@ -12,10 +14,15 @@ import { inspectDir } from './storage.js'
 import { inspectLibraryDir } from './libraries.js'
 import { ensureWorkspace, workspaceStatus } from './workspace.js'
 
+const HLS_CLIENT_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../client-hls.js')
+const QRCODE_CLIENT_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../client-qrcode.js')
+
 export function registerAppRoutes(ctx, runtime) {
   runtime.attach(ctx)
   const definitions = [
     { path: '/meetclip/app/status', methods: { GET: handleStatus } },
+    { path: '/meetclip/app/client-hls.js', methods: { GET: handleClientHls } },
+    { path: '/meetclip/app/client-qrcode.js', methods: { GET: handleClientQrCode } },
     { path: '/meetclip/app/update', methods: { GET: handleUpdateStatus, POST: handleUpdateAction } },
     { path: '/meetclip/app/backend', methods: { POST: handleBackend } },
     { path: '/meetclip/app/logs', methods: { GET: handleLogs } },
@@ -90,6 +97,24 @@ export function registerAppRoutes(ctx, runtime) {
         })
       }
     }
+  }
+
+  function handleClientHls(_req, res) {
+    handleClientModule(HLS_CLIENT_PATH, res)
+  }
+
+  function handleClientQrCode(_req, res) {
+    handleClientModule(QRCODE_CLIENT_PATH, res)
+  }
+
+  function handleClientModule(filePath, res) {
+    const bundle = fs.readFileSync(filePath)
+    res.writeHead(200, {
+      'content-type': 'text/javascript; charset=utf-8',
+      'content-length': bundle.length,
+      'cache-control': 'no-store'
+    })
+    res.end(bundle)
   }
 
   async function handleStatus(_req, res) {

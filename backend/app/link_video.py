@@ -19,6 +19,7 @@ from pathlib import Path
 import asr_engines
 import bilibili
 import capture
+import cards
 import douyin
 import meeting
 import minutes
@@ -792,6 +793,7 @@ class LinkTask:
             scheduler.release(sid)
             self.finished.set()
             manager.task_done(sid)
+            cards.sync_cards_later()
 
     def _update(self, state: str, phase: str, **fields):
         db.update_link_job(self.sid, job_state=state, phase=phase, **fields)

@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 import minutes
 import speaker_labels
+import cards
 from ai import client as ai_client
 from database import db
 from routes.common import require_session
@@ -116,6 +117,7 @@ def speakers_accept(sid: str, req: AcceptReq):
     speakers[req.raw] = name
     guesses.pop(req.raw, None)
     db.update_meta(sid, speakers=speakers or None, **{META_GUESSES: guesses or None})
+    cards.sync_cards_later()
     return _payload(sid)
 
 
@@ -145,6 +147,7 @@ def speakers_undo(sid: str):
         raise HTTPException(409, "没有可撤销的说话人改动")
     db.update_meta(sid, speakers=snap.get("speakers") or None,
                    **{META_GUESSES: snap.get(META_GUESSES) or None, META_UNDO: None})
+    cards.sync_cards_later()
     return _payload(sid)
 
 

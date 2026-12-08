@@ -3,6 +3,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 import packs
+import cards as card_exports
 
 router = APIRouter()
 
@@ -40,6 +41,7 @@ def _call(fn, *args, **kwargs):
 @router.post("/api/packs")
 def create_pack(req: PackCreateReq):
     pack = _call(packs.create_pack, req.id, req.title, _members(req.members))
+    card_exports.sync_cards_later()
     return {"ok": True, "pack": pack}
 
 
@@ -50,30 +52,42 @@ def get_pack(pack_id: str):
 
 @router.patch("/api/packs/{pack_id}")
 def rename_pack(pack_id: str, req: PackRenameReq):
-    return {"ok": True, "pack": _call(packs.rename_pack, pack_id, req.title)}
+    pack = _call(packs.rename_pack, pack_id, req.title)
+    card_exports.sync_cards_later()
+    return {"ok": True, "pack": pack}
 
 
 @router.post("/api/packs/{pack_id}/members")
 def add_members(pack_id: str, req: PackMembersReq):
-    return {"ok": True, "pack": _call(packs.add_members, pack_id, _members(req.members))}
+    pack = _call(packs.add_members, pack_id, _members(req.members))
+    card_exports.sync_cards_later()
+    return {"ok": True, "pack": pack}
 
 
 @router.patch("/api/packs/{pack_id}/members")
 def reorder_members(pack_id: str, req: PackMembersReq):
-    return {"ok": True, "pack": _call(packs.reorder_members, pack_id, _members(req.members))}
+    pack = _call(packs.reorder_members, pack_id, _members(req.members))
+    card_exports.sync_cards_later()
+    return {"ok": True, "pack": pack}
 
 
 @router.delete("/api/packs/{pack_id}/members")
 def remove_members(pack_id: str, req: PackMembersReq):
-    return {"ok": True, "pack": _call(packs.remove_members, pack_id, _members(req.members))}
+    pack = _call(packs.remove_members, pack_id, _members(req.members))
+    card_exports.sync_cards_later()
+    return {"ok": True, "pack": pack}
 
 
 @router.post("/api/packs/{pack_id}/members/remove")
 def remove_members_via_post(pack_id: str, req: PackMembersReq):
     """兼容会丢弃 DELETE body 的本地代理：用 POST 执行同样的移除。"""
-    return {"ok": True, "pack": _call(packs.remove_members, pack_id, _members(req.members))}
+    pack = _call(packs.remove_members, pack_id, _members(req.members))
+    card_exports.sync_cards_later()
+    return {"ok": True, "pack": pack}
 
 
 @router.delete("/api/packs/{pack_id}")
 def delete_pack(pack_id: str):
-    return {"ok": True, **_call(packs.delete_pack, pack_id)}
+    result = _call(packs.delete_pack, pack_id)
+    card_exports.sync_cards_later()
+    return {"ok": True, **result}

@@ -22,9 +22,36 @@ const result = await build({
   jsxFragment: 'React.Fragment',
   inject: [path.join(root, 'client-src/react-shim.js')],
   define: { 'process.env.NODE_ENV': '"production"' },
-  minify: false,
+  minify: true,
   logLevel: 'info'
 })
+
+const [hlsResult, qrResult] = await Promise.all([
+  build({
+    entryPoints: ['hls.js'],
+    absWorkingDir: root,
+    nodePaths: [path.join(root, 'build', 'node_modules')],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2020',
+    minify: true,
+    logLevel: 'info'
+  }),
+  build({
+    entryPoints: ['qrcode-generator'],
+    absWorkingDir: root,
+    nodePaths: [path.join(root, 'build', 'node_modules')],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2020',
+    minify: true,
+    logLevel: 'info'
+  })
+])
 
 const bundled = result.outputFiles[0].text
 const out = [
@@ -44,4 +71,8 @@ const out = [
 ].join('\n')
 
 await writeFile(path.join(root, 'client.js'), out)
+await writeFile(path.join(root, 'client-hls.js'), hlsResult.outputFiles[0].text)
+await writeFile(path.join(root, 'client-qrcode.js'), qrResult.outputFiles[0].text)
 console.log(`client.js written (${Buffer.byteLength(out)} bytes) for ${manifest.name}`)
+console.log(`client-hls.js written (${Buffer.byteLength(hlsResult.outputFiles[0].text)} bytes)`)
+console.log(`client-qrcode.js written (${Buffer.byteLength(qrResult.outputFiles[0].text)} bytes)`)

@@ -171,6 +171,17 @@ function exists(file) {
   }
 }
 
+function hasCompleteClientAssets(dir) {
+  const clientPath = path.join(dir, 'client.js')
+  try {
+    const client = fs.readFileSync(clientPath, 'utf8')
+    return (!client.includes('/meetclip/app/client-hls.js') || exists(path.join(dir, 'client-hls.js')))
+      && (!client.includes('/meetclip/app/client-qrcode.js') || exists(path.join(dir, 'client-qrcode.js')))
+  } catch {
+    return false
+  }
+}
+
 function writable(dir) {
   let target = path.resolve(String(dir || '.'))
   for (let depth = 0; depth < 64; depth += 1) {
@@ -390,7 +401,7 @@ export class UpdateManager {
       if (!manifest || manifest.name !== UPDATE_PACKAGE_NAME) continue
       const parsed = parseVersion(manifest.version)
       if (!parsed) continue
-      if (!REQUIRED_FILES.every((relative) => exists(path.join(dir, ...relative.split('/'))))) continue
+      if (!REQUIRED_FILES.every((relative) => exists(path.join(dir, ...relative.split('/')))) || !hasCompleteClientAssets(dir)) continue
       rows.push({
         id: name,
         version: parsed.version,
@@ -1040,6 +1051,9 @@ export class UpdateManager {
       if (!exists(path.join(dir, ...relative.split('/')))) {
         throw new UpdateError(`更新包缺少 ${relative}`, 'package-incomplete', 502)
       }
+    }
+    if (!hasCompleteClientAssets(dir)) {
+      throw new UpdateError('更新包缺少按需加载的客户端模块', 'package-incomplete', 502)
     }
     return manifest
   }

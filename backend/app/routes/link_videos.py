@@ -11,6 +11,7 @@ import capture
 import link_video
 import asr_engines
 import asr_languages
+import cards
 import scheduler
 from database import db, session_dir
 from routes.common import require_session
@@ -120,6 +121,7 @@ def link_batch(req: LinkBatchReq):
             info = info or {}
             title = item.title.strip() or (info.get("title") or "").strip() or item.url.strip()
             db.create_session(sid, title, item.url.strip(), source_type="link", platform=platform, kind="link_video")
+            cards.sync_cards_later()
             if req.calendar_event_id:
                 calendar_service.link(req.calendar_event_id, sid)
             db.update_session(sid, normalized_url=normalized, download_mode="yt_dlp")

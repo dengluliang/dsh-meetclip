@@ -356,6 +356,9 @@ class MinutesEngine:
             covered_seconds = max(l["start"] for l in lines)
             saved = db.save_minutes(sid, base, covered=covered_seconds,
                                     kind="final" if final else "live", lang=language, state="idle", error="")
+            if saved:
+                from cards import sync_cards_later
+                sync_cards_later()
             metrics.record(sid, kind="minutes", topics=len(base.get("topics") or []),
                            terms=len(base.get("terms") or []), final=bool(final))
             if final and saved:

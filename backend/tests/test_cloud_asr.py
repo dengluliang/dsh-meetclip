@@ -46,6 +46,10 @@ def sse(text="你好", finish="stop"):
 
 class CloudTests(unittest.TestCase):
     def setUp(self):
+        self.previous_http_client = engines._HTTP_CLIENT
+        if self.previous_http_client is not None:
+            self.previous_http_client.close()
+        engines._HTTP_CLIENT = None
         self.config = engines.default_config("mimo")
         self.provider = engines.CloudASRProvider(self.config)
         self.key_patch = patch.object(engines, "credential", return_value="test-key")
@@ -60,6 +64,9 @@ class CloudTests(unittest.TestCase):
         scheduler.shutdown()
         self.client.close()
         self.key_patch.stop()
+        if engines._HTTP_CLIENT is not None:
+            engines._HTTP_CLIENT.close()
+        engines._HTTP_CLIENT = self.previous_http_client
         settings.update(asr_provider="local")
 
     def transport(self, handler):
@@ -175,6 +182,66 @@ class CloudTests(unittest.TestCase):
         self.assertNotIn("test-key", str(caught.exception))
         self.assertEqual(len(count), 1)
 
+    def test_auth_failure_refreshes_key_once(self):
+        seen = []
+
+        def handler(request):
+            seen.append(request.headers["Authorization"])
+            if len(seen) == 1:
+                return httpx.Response(401, text="expired")
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse("更新成功"))
+
+        with patch.object(engines, "credential", side_effect=["old-key", "new-key"]):
+            with self.transport(handler):
+                result = self.provider.recognize(self.audio)
+        self.assertEqual(result.text, "更新成功")
+        self.assertEqual(seen, ["Bearer old-key", "Bearer new-key"])
+
+    def test_http_client_is_reused_between_requests(self):
+        created = []
+
+        def factory(**kwargs):
+            created.append(kwargs)
+            return REAL_CLIENT(transport=httpx.MockTransport(
+                lambda _: httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse())))
+
+        with patch("httpx.Client", side_effect=factory):
+            self.provider.recognize(self.audio)
+            self.provider.recognize(self.audio)
+        self.assertEqual(len(created), 1)
+
+    def test_credential_reads_are_cached_and_writes_invalidate(self):
+        class Vault:
+            def __init__(self):
+                self.value = "first"
+                self.reads = 0
+
+            def get_password(self, _service, _account):
+                self.reads += 1
+                return self.value
+
+            def set_password(self, _service, _account, value):
+                self.value = value
+
+            def delete_password(self, _service, _account):
+                self.value = None
+
+        vault = Vault()
+        engines._credential_cache.clear()
+        self.key_patch.stop()
+        with patch.object(engines, "keychain", return_value=vault):
+            self.assertEqual(engines.credential("cache-test"), "first")
+            self.assertEqual(engines.credential("cache-test"), "first")
+            self.assertEqual(vault.reads, 1)
+            engines.credential("cache-test", value="second")
+            self.assertEqual(engines.credential("cache-test"), "second")
+            self.assertEqual(vault.reads, 2)
+            engines.credential("cache-test", delete=True)
+            self.assertIsNone(engines.credential("cache-test"))
+            self.assertEqual(vault.reads, 4)
+        self.key_patch = patch.object(engines, "credential", return_value="test-key")
+        self.key_patch.start()
+
     def test_retry_replaces_preview_after_interrupted_stream(self):
         count, previews = [], []
         def handler(_):
@@ -195,6 +262,9 @@ class CloudTests(unittest.TestCase):
         with self.transport(handler), patch("asr_engines.time.sleep"):
             self.assertEqual(self.provider.recognize(self.audio).text, "你好")
         self.assertEqual(len(calls), 3)
+        if engines._HTTP_CLIENT is not None:
+            engines._HTTP_CLIENT.close()
+        engines._HTTP_CLIENT = None
         with self.transport(lambda _: httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse(finish="length"))):
             with self.assertRaisesRegex(engines.ProviderError, "截断"):
                 self.provider.recognize(self.audio)
@@ -400,7 +470,8 @@ class CloudTests(unittest.TestCase):
             task._asr_worker()
         self.assertIsNone(task._asr_error)
         self.assertEqual(database.db.get_transcripts(sid)[0]["text"], "尾段")
-        self.assertTrue((database.session_dir(sid) / cloud.chunks(sid, task._cloud_run)[0]["audio_path"]).exists())
+        cloud.cleanup_chunk_audio(sid, task._cloud_run)
+        self.assertFalse((database.session_dir(sid) / cloud.chunks(sid, task._cloud_run)[0]["audio_path"]).exists())
 
     def test_file_pipeline_and_resume_skip_completed_requests(self):
         sid, run = self.new_record(old=True)
@@ -415,6 +486,44 @@ class CloudTests(unittest.TestCase):
         self.assertEqual(rows[0][2], "已有新段")
         self.assertEqual(infer.call_count, len(rows) - 1)
         self.assertEqual(rows[-1][1], 25)
+
+    def test_finished_run_removes_chunk_audio(self):
+        sid, run = self.new_record()
+        row = cloud.save_chunk(sid, run, 0, self.audio)
+        path = database.session_dir(sid) / row["audio_path"]
+        self.assertTrue(path.is_file())
+        with patch.object(self.provider, "recognize", return_value=engines.Recognition("完成")):
+            cloud.recognize(sid, run, row, self.provider, self.cancel, self.emit)
+        cloud.finish(sid, run, self.emit)
+        self.assertFalse(path.exists())
+        self.assertFalse(path.parent.exists())
+
+    def test_partial_run_keeps_failed_chunk_audio(self):
+        sid, run = self.new_record()
+        done = cloud.save_chunk(sid, run, 0, self.audio)
+        failed = cloud.save_chunk(sid, run, 5, self.audio)
+        done_path = database.session_dir(sid) / done["audio_path"]
+        failed_path = database.session_dir(sid) / failed["audio_path"]
+        with patch.object(self.provider, "recognize", return_value=engines.Recognition("完成")):
+            cloud.recognize(sid, run, done, self.provider, self.cancel, self.emit)
+        database.db.execute("UPDATE asr_chunks SET state='error' WHERE session_id=? AND chunk_id=?",
+                            (sid, failed["chunk_id"]))
+        cloud.cleanup_chunk_audio(sid, run)
+        self.assertFalse(done_path.exists())
+        self.assertTrue(failed_path.exists())
+
+    def test_startup_sweep_removes_only_done_chunk_audio_once(self):
+        sid, run = self.new_record()
+        done = cloud.save_chunk(sid, run, 0, self.audio)
+        failed = cloud.save_chunk(sid, run, 5, self.audio)
+        done_path = database.session_dir(sid) / done["audio_path"]
+        failed_path = database.session_dir(sid) / failed["audio_path"]
+        database.db.execute("UPDATE asr_chunks SET state='done' WHERE session_id=? AND chunk_id=?",
+                            (sid, done["chunk_id"]))
+        self.assertGreater(cloud.sweep_orphan_audio(), 0)
+        self.assertFalse(done_path.exists())
+        self.assertTrue(failed_path.exists())
+        self.assertEqual(cloud.sweep_orphan_audio(), 0)
 
     def test_cloud_rows_stay_chunk_level_without_local_models(self):
         sid, run = self.new_record()

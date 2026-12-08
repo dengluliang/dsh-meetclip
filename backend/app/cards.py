@@ -100,6 +100,8 @@ WINDOWS_RESERVED = {
 }
 
 _LOCK = threading.RLock()
+_SYNC_TIMER_LOCK = threading.Lock()
+_SYNC_TIMER = None
 _LAST: dict = {"at": 0.0, "result": None}
 
 
@@ -307,7 +309,7 @@ def _signature(row: dict) -> str:
 def _session_rows() -> list[dict]:
     return db.query(
         "SELECT s.id, s.title, s.kind, s.status, s.source_url, s.platform, s.created_at, "
-        "       s.started_at, s.duration, s.notes, s.notes_version, s.error, s.meta, "
+        "       s.started_at, s.duration, s.notes_version, s.error, s.meta, "
         "       COALESCE(m.version, 0) AS minutes_version, "
         "       COALESCE(m.updated_at, 0) AS minutes_updated_at, "
         "       COALESCE(m.state, '') AS minutes_state, "
@@ -1122,6 +1124,7 @@ def sync_cards(force: bool = False) -> dict:
                 skipped += 1
                 continue
             try:
+                row["notes"] = (db.get_session(sid) or {}).get("notes") or ""
                 markdown, search = build_card(row)
                 _write_card(path, markdown)
                 old_file = str(export.get("file") or "") if export else ""
@@ -1174,6 +1177,36 @@ def sync_cards(force: bool = False) -> dict:
         _LAST["at"] = time.monotonic()
         _LAST["result"] = result
         return result
+
+
+def sync_cards_later(delay: float = 2.0):
+    global _SYNC_TIMER
+
+    def run():
+        global _SYNC_TIMER
+        with _SYNC_TIMER_LOCK:
+            _SYNC_TIMER = None
+        try:
+            sync_cards()
+        except Exception:
+            pass
+
+    with _SYNC_TIMER_LOCK:
+        if _SYNC_TIMER:
+            _SYNC_TIMER.cancel()
+        _SYNC_TIMER = threading.Timer(max(0.0, float(delay)), run)
+        _SYNC_TIMER.daemon = True
+        _SYNC_TIMER.start()
+    return True
+
+
+def cancel_cards_sync():
+    global _SYNC_TIMER
+    with _SYNC_TIMER_LOCK:
+        timer = _SYNC_TIMER
+        _SYNC_TIMER = None
+    if timer:
+        timer.cancel()
 
 
 def sync_if_stale(max_age: float = 2.0) -> dict:

@@ -11,6 +11,7 @@ from pydantic import BaseModel
 import capture
 import export_srt
 import minutes
+import cards
 import minutes_interactions
 import minutes_notes
 import settings
@@ -71,6 +72,7 @@ def materialize_minutes_notes(sid: str, force: bool = False):
     result = minutes.materialize_notes(sid, force=force)
     if not result.get("ok"):
         raise HTTPException(400, result.get("message") or "还没有可写入的纪要")
+    cards.sync_cards_later()
     return result
 
 
@@ -94,6 +96,7 @@ def put_minutes_interactions(sid: str, req: InteractionsReq):
     """
     require_session(sid)
     doc = minutes_interactions.save(sid, req.model_dump())
+    cards.sync_cards_later()
     sync = None
     try:
         payload = minutes.engine.get(sid)
@@ -108,6 +111,7 @@ def put_minutes_interactions(sid: str, req: InteractionsReq):
 def delete_minutes_interactions(sid: str):
     require_session(sid)
     minutes_interactions.clear(sid)
+    cards.sync_cards_later()
     try:
         payload = minutes.engine.get(sid)
         if any(payload.get(key) for key in ("summary", "topics", "conclusions", "todos", "terms")):
@@ -121,6 +125,7 @@ def delete_minutes_interactions(sid: str):
 def delete_minutes(sid: str):
     require_session(sid)
     minutes.engine.clear(sid)
+    cards.sync_cards_later()
     return {"ok": True}
 
 

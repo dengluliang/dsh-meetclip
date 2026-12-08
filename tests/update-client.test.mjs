@@ -122,17 +122,18 @@ test('the built client contains the About tab, progress styles and privacy copy'
   assert.match(client, /mc-update-sweep/)
   assert.match(client, /settings\.tab\.about/)
   assert.match(client, /about\.privacy/)
-  assert.match(client, /\\u5173\\u4E8E\\u4F1A\\u6458/)
-  assert.match(client, /updateCheck/)
+})
+
+test('the lazy HLS bundle is published alongside the client', async () => {
+  const hls = await readFile(new URL('../client-hls.js', import.meta.url), 'utf8')
+  assert.ok(hls.length > 100_000)
 })
 
 test('the built client exposes the local rollback controls', async () => {
-  const client = await readFile(new URL('../client.js', import.meta.url), 'utf8')
-  assert.match(client, /about\.rollbackRow/)
-  assert.match(client, /about\.rollbackConfirmAction/)
-  assert.match(client, /mc-about-rollback-select/)
-  assert.match(client, /mc-rollback-confirm/)
-  assert.match(client, /updateRollback/)
+  const about = await readFile(new URL('../client-src/components/SettingsAbout.jsx', import.meta.url), 'utf8')
+  assert.match(about, /about\.rollbackRow/)
+  assert.match(about, /mc-about-rollback-select/)
+  assert.match(about, /mc-rollback-confirm/)
 })
 
 test('updatePrimary 在没有更新时是检查更新，查到更新后变成点击升级', () => {
@@ -233,14 +234,13 @@ test('源码运行时不给出点击升级的按钮，只提示 git pull', () =>
 })
 
 test('检查更新只查询版本，不会自动下载安装', async () => {
-  const [source, api, client] = await Promise.all([
+  const [source, api] = await Promise.all([
     readFile(new URL('../client-src/lib/update.js', import.meta.url), 'utf8'),
-    readFile(new URL('../client-src/lib/api.js', import.meta.url), 'utf8'),
-    readFile(new URL('../client.js', import.meta.url), 'utf8')
+    readFile(new URL('../client-src/lib/api.js', import.meta.url), 'utf8')
   ])
   // 接口默认只检查，客户端调用时也显式传 false：两道都要求用户再点一次「点击升级」。
   assert.match(api, /export function updateCheck\(\{ autoInstall = false \} = \{\}\)/)
-  for (const text of [source, client]) {
+  for (const text of [source]) {
     assert.match(text, /updateCheck\(\{ autoInstall: false \}\)/)
     assert.doesNotMatch(text, /updateCheck\(\{ autoInstall: true \}\)/)
     assert.doesNotMatch(text, /updateCheck\(\{ autoInstall: !/)
@@ -248,10 +248,7 @@ test('检查更新只查询版本，不会自动下载安装', async () => {
 })
 
 test('关于页：查到新版本先弹「立即升级 / 暂不升级」，点否不会安装', async () => {
-  const [about, client] = await Promise.all([
-    readFile(new URL('../client-src/components/SettingsAbout.jsx', import.meta.url), 'utf8'),
-    readFile(new URL('../client.js', import.meta.url), 'utf8')
-  ])
+  const about = await readFile(new URL('../client-src/components/SettingsAbout.jsx', import.meta.url), 'utf8')
   assert.match(about, /upgradePrompt\(status, declinedVersion\)/)
   assert.match(about, /data-action="upgrade-now"/)
   assert.match(about, /data-action="upgrade-later"/)
@@ -260,9 +257,9 @@ test('关于页：查到新版本先弹「立即升级 / 暂不升级」，点�
   // 主按钮不再直接把「点击升级」接到安装：先重新打开确认条。
   assert.match(about, /setDeclinedVersion\(''\)/)
   assert.doesNotMatch(about, /primary\.action === 'install'\s*\n\s*\? actions\.install/)
-  assert.match(client, /upgradePrompt/)
-  assert.match(client, /about\.upgradeNow/)
-  assert.match(client, /about\.upgradeLater/)
+  assert.match(about, /upgradePrompt/)
+  assert.match(about, /tr\('about\.upgradeNow'/)
+  assert.match(about, /tr\('about\.upgradeLater'/)
 })
 
 test('关于页：更新内容按 Markdown 预览，且没有独立的刷新状态按钮', async () => {

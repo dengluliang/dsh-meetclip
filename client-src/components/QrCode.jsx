@@ -1,8 +1,19 @@
-import qrcode from 'qrcode-generator'
+const QRCODE_MODULE_URL = '/meetclip/app/client-qrcode.js'
 
 export function QrCode({ value, size = 180 }) {
+  const [qrcode, setQrcode] = React.useState(null)
+  React.useEffect(() => {
+    if (!value) return undefined
+    let cancelled = false
+    import(QRCODE_MODULE_URL).then((module) => {
+      if (!cancelled) setQrcode(() => module.default)
+    }).catch(() => {
+      if (!cancelled) setQrcode(null)
+    })
+    return () => { cancelled = true }
+  }, [value])
   const src = React.useMemo(() => {
-    if (!value) return ''
+    if (!value || !qrcode) return ''
     try {
       const qr = qrcode(0, 'M')
       qr.addData(value)

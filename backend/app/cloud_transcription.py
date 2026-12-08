@@ -1,6 +1,7 @@
 """Durable cloud chunks. Audio lives on disk; only one recognition chunk is held in RAM."""
 import json
 import os
+import shutil
 import time
 import uuid
 import wave
@@ -10,7 +11,7 @@ import numpy as np
 import asr_engines as engines
 import speakers_cloud
 import text_hygiene
-from database import db, session_dir
+from database import DATA_DIR, db, session_dir
 
 
 def begin(sid, config, options=None, resume=True):
@@ -106,10 +107,104 @@ def failures(sid, run):
             for r in chunks(sid, run) if r["state"] != "done"]
 
 
+def _chunk_audio_path(sid, run_id, audio_path):
+    data_dir = DATA_DIR.resolve()
+    record_dir = (data_dir / str(sid)).resolve()
+    try:
+        record_dir.relative_to(data_dir)
+    except ValueError:
+        return None
+    target = (record_dir / str(audio_path or "")).resolve()
+    expected_dir = (record_dir / "asr_chunks" / str(run_id)).resolve()
+    chunk_root = (record_dir / "asr_chunks").resolve()
+    if expected_dir.parent != chunk_root or target.parent != expected_dir:
+        return None
+    return record_dir, target, expected_dir
+
+
+def cleanup_chunk_audio(sid, run):
+    if not run or not run.get("id"):
+        return
+    rows = chunks(sid, run)
+    if not rows:
+        return
+    resolved = _chunk_audio_path(sid, run["id"], rows[0].get("audio_path"))
+    if not resolved:
+        return
+    record_dir, _, run_dir = resolved
+    if all(row["state"] == "done" for row in rows):
+        shutil.rmtree(run_dir, ignore_errors=True)
+        return
+    for row in rows:
+        if row["state"] != "done" or not row.get("audio_path"):
+            continue
+        resolved = _chunk_audio_path(sid, run["id"], row["audio_path"])
+        if not resolved:
+            continue
+        _, target, _ = resolved
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def sweep_orphan_audio():
+    if db.one("SELECT value FROM schema_meta WHERE key='audio_sweep_v1'"):
+        return 0
+    removed = 0
+    complete = True
+    rows = db.query("SELECT session_id, run_id, audio_path FROM asr_chunks "
+                    "WHERE state='done' AND audio_path<>''")
+    for row in rows:
+        resolved = _chunk_audio_path(row["session_id"], row["run_id"], row["audio_path"])
+        if not resolved:
+            complete = False
+            continue
+        _, target, _ = resolved
+        try:
+            target.unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            complete = False
+    try:
+        record_dirs = list(DATA_DIR.iterdir())
+    except OSError:
+        return removed
+    for record_dir in record_dirs:
+        if record_dir.is_symlink() or not record_dir.is_dir():
+            continue
+        chunk_root = record_dir / "asr_chunks"
+        if chunk_root.is_symlink() or not chunk_root.is_dir():
+            continue
+        try:
+            run_dirs = list(chunk_root.iterdir())
+        except OSError:
+            complete = False
+            continue
+        for run_dir in run_dirs:
+            try:
+                if run_dir.is_symlink():
+                    complete = False
+                    continue
+                if run_dir.is_dir() and not any(run_dir.iterdir()):
+                    run_dir.rmdir()
+            except OSError:
+                complete = False
+        try:
+            if not any(chunk_root.iterdir()):
+                chunk_root.rmdir()
+        except OSError:
+            complete = False
+    if complete:
+        db.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('audio_sweep_v1','1')")
+    return removed
+
+
 def finish(sid, run, emit, rows=None, metadata=None):
     missing = failures(sid, run)
     if missing:
         db.update_meta(sid, asr_status="partial", asr_failures=missing)
+        cleanup_chunk_audio(sid, run)
         raise engines.ProviderError(f"有 {len(missing)} 个音频片段未完成转录，已保留媒体和已完成内容，可补转录")
     if rows is None:
         rows = [(r["start_sample"] / engines.SAMPLE_RATE, r["end_sample"] / engines.SAMPLE_RATE, r["text"], None)
@@ -119,6 +214,7 @@ def finish(sid, run, emit, rows=None, metadata=None):
         db.update_meta(sid, cloud_run=dict(run, state="done"), asr_failures=[], asr_status="done" if rows else "empty",
                        transcription_source="asr", **(metadata or {"aligned": False, "timing_precision": "chunk", "speakers": {}, "diarize_error": ""}))
         emit("transcript_reset")
+    cleanup_chunk_audio(sid, run)
     return rows
 
 

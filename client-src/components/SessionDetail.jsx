@@ -1,4 +1,3 @@
-import Hls from 'hls.js'
 import {
   addMark, cancelLink, cancelSession, deleteMark,
   appSettings, deleteSession, duplicateSession, exportFormatUrl, exportMarkdown, exportZipUrl, fileUrl,
@@ -10,6 +9,7 @@ import {
 } from '../lib/api.js'
 import { motionOf, shouldReloadForEvent } from '../lib/liveEvents.js'
 import { createReloadGate } from '../lib/reload-gate.js'
+import { patchTranscriptOverlay, preserveTranscriptIdentity, reconcileTranscriptOverlay } from '../lib/format.js'
 import { ScreenCaptureDialog } from './ScreenCaptureDialog.jsx'
 import { LoginRequiredNotice } from './login/LoginRequiredNotice.jsx'
 import { RetranscribeDialog } from './RetranscribeDialog.jsx'
@@ -21,6 +21,8 @@ import {
   clock, dateTime, duration, kindInfo, mergeTranscripts, speakerName, statusTone,
   transcriptLine, transcriptText
 } from '../lib/format.js'
+
+const HLS_MODULE_URL = '/meetclip/app/client-hls.js'
 
 function copyText(text) {
   if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text)
@@ -67,7 +69,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   const [loading, setLoading] = React.useState(true)
   const [tab, setTab] = React.useState('content')
   const [inspector, setInspector] = React.useState('marks')
-  const [revision, setRevision] = React.useState(0)
+  const [eventsConnected, setEventsConnected] = React.useState(false)
   const [exportData, setExportData] = React.useState(null)
   const [exporting, setExporting] = React.useState(false)
   const [actionBusy, setActionBusy] = React.useState('')
@@ -96,8 +98,12 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   const [selectedShots, setSelectedShots] = React.useState(() => new Set())
   const [shotLimit, setShotLimit] = React.useState(SHOT_PAGE_SIZE)
   const [motion, setMotion] = React.useState(null)
+  const [transcriptOverlay, setTranscriptOverlay] = React.useState({ rows: new Map(), partials: new Map() })
   const { menu, open: openMenu, close: closeMenu } = useContextMenu()
   const mediaRef = React.useRef(null)
+  const transcriptOverlayRef = React.useRef(transcriptOverlay)
+  const transcriptOverlayFrameRef = React.useRef(0)
+  const detailSnapshotRef = React.useRef(null)
   const minutesPendingRef = React.useRef(false)
   const notesVersionRef = React.useRef(0)
   const [currentTime, setCurrentTime] = React.useState(0)
@@ -166,6 +172,9 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   // 整个 DSH 窗口都会点不动。闸门把刷新收成一路：单并发、最小间隔、漏掉的合并补拉。
   const loadGateRef = React.useRef({ gate: null, sessionId: '' })
   React.useEffect(() => () => { loadGateRef.current.gate?.stop() }, [])
+  React.useEffect(() => () => {
+    if (transcriptOverlayFrameRef.current) cancelAnimationFrame(transcriptOverlayFrameRef.current)
+  }, [])
 
   const load = React.useCallback((quiet = true) => {
     const holder = loadGateRef.current
@@ -177,7 +186,11 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
         task: async (priority) => {
           if (!priority) setLoading(true)
           try {
-            const next = await getSession(sessionId)
+            const next = preserveTranscriptIdentity(detailSnapshotRef.current, await getSession(sessionId))
+            detailSnapshotRef.current = next
+            const reconciled = reconcileTranscriptOverlay(transcriptOverlayRef.current, next)
+            transcriptOverlayRef.current = reconciled
+            setTranscriptOverlay(reconciled)
             setDetail(next)
             setError('')
           } catch (failure) {
@@ -194,6 +207,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
 
   React.useEffect(() => {
     setDetail(null)
+    detailSnapshotRef.current = null
     setError('')
     setTab('content')
     setMarkOpen(false)
@@ -202,6 +216,10 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     setSelectedShots(new Set())
     setShotLimit(SHOT_PAGE_SIZE)
     setMotion(null)
+    const emptyOverlay = { rows: new Map(), partials: new Map() }
+    transcriptOverlayRef.current = emptyOverlay
+    setTranscriptOverlay(emptyOverlay)
+    setEventsConnected(false)
     setFollowing(true)
     setShowGaps(false)
     setTranscriptSelected(false)
@@ -218,16 +236,16 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     if (!active) return undefined
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') load(true)
-    }, 3000)
+    }, eventsConnected ? 25_000 : 3000)
     return () => clearInterval(timer)
-  }, [active, load])
+  }, [active, eventsConnected, load])
 
   // 纪要终稿可能在记录已经结束后才写完；等它时继续轮询详情，完成后再谈一次笔记更新。
   React.useEffect(() => {
     if (!minutesPending) return undefined
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') load(true)
-    }, 3000)
+    }, 10_000)
     return () => clearInterval(timer)
   }, [minutesPending, load])
 
@@ -247,7 +265,8 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     if (!active) return undefined
     let pending = null
     let closed = false
-    const source = new EventSource(`/meetclip/api/sessions/${encodeURIComponent(sessionId)}/events?after=0`)
+    const cursor = Math.max(0, Number(detailSnapshotRef.current?.event_id) || 0)
+    const source = new EventSource(`/meetclip/api/sessions/${encodeURIComponent(sessionId)}/events?after=${cursor}`)
     const schedule = () => {
       if (pending) return
       pending = setTimeout(() => {
@@ -255,15 +274,75 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
         if (!closed) load(true)
       }, 350)
     }
+    const flushTranscriptOverlay = () => {
+      if (transcriptOverlayFrameRef.current) return
+      transcriptOverlayFrameRef.current = requestAnimationFrame(() => {
+        transcriptOverlayFrameRef.current = 0
+        setTranscriptOverlay(transcriptOverlayRef.current)
+      })
+    }
     source.onmessage = (event) => {
       let payload = null
       try { payload = JSON.parse(event.data) } catch { return }
-      if (payload?.kind === 'noop' || payload?.kind === 'closed') return
+      if (payload?.kind === 'noop' || payload?.kind === 'closed') {
+        setEventsConnected(false)
+        load(true)
+        return
+      }
       if (payload?.kind === 'motion') {
         // 只喂那根指示条。这里以前会顺带 schedule() 重拉详情，采集时相当于每 0.5 秒
         // 解析并重绘一次整份记录，主线程被占满后整个 DSH 窗口都收不到点击。
         const score = motionOf(payload)
         if (score) setMotion({ ...score, at: Date.now() })
+        return
+      }
+      if (['transcript_partial', 'transcript_chunk_done', 'transcript'].includes(payload?.kind)) {
+        transcriptOverlayRef.current = patchTranscriptOverlay(transcriptOverlayRef.current, payload)
+        flushTranscriptOverlay()
+        return
+      }
+      if (payload?.kind === 'transcript_reset') {
+        const emptyOverlay = patchTranscriptOverlay(transcriptOverlayRef.current, payload)
+        transcriptOverlayRef.current = emptyOverlay
+        setTranscriptOverlay(emptyOverlay)
+        setDetail((prev) => prev ? { ...prev, transcript_previews: [] } : prev)
+        load(true)
+        return
+      }
+      if (payload?.kind === 'progress') {
+        setDetail((prev) => prev ? {
+          ...prev,
+          live: { ...prev.live, live_media_time: payload.media_time }
+        } : prev)
+        return
+      }
+      if (payload?.kind === 'phase') {
+        setDetail((prev) => prev ? {
+          ...prev,
+          live: {
+            ...prev.live,
+            phase: payload.phase,
+            phase_text: payload.text,
+            phase_progress: payload.progress
+          }
+        } : prev)
+        return
+      }
+      if (payload?.kind === 'status') {
+        setDetail((prev) => prev ? { ...prev, event_status: payload.text || '' } : prev)
+        return
+      }
+      if (payload?.kind === 'screenshot') {
+        setDetail((prev) => {
+          if (!prev) return prev
+          const screenshots = Array.isArray(prev.screenshots) ? prev.screenshots : []
+          if (screenshots.some((shot) => shot.id === payload.id)) return prev
+          return {
+            ...prev,
+            screenshots: [...screenshots, { id: payload.id, ts: payload.ts, path: payload.path }].slice(-SHOT_PAGE_SIZE),
+            live: prev.live ? { ...prev.live, shot_count: (Number(prev.live.shot_count) || screenshots.length) + 1 } : prev.live
+          }
+        })
         return
       }
       if (payload?.kind === 'end_prompt') {
@@ -275,29 +354,34 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
       if (shouldReloadForEvent(payload)) schedule()
       if (['done', 'error', 'cancelled'].includes(payload?.kind)) {
         closed = true
+        if (pending) { clearTimeout(pending); pending = null }
+        if (payload.kind === 'done') {
+          const emptyOverlay = { rows: new Map(), partials: new Map() }
+          transcriptOverlayRef.current = emptyOverlay
+          setTranscriptOverlay(emptyOverlay)
+        }
+        load(true)
         source.close()
       }
     }
-    source.onerror = () => { schedule() }
+    source.onopen = () => {
+      setEventsConnected(true)
+      load(true)
+    }
+    source.onerror = () => {
+      setEventsConnected(false)
+      load(true)
+    }
     return () => {
       closed = true
       if (pending) clearTimeout(pending)
       source.close()
+      if (transcriptOverlayFrameRef.current) {
+        cancelAnimationFrame(transcriptOverlayFrameRef.current)
+        transcriptOverlayFrameRef.current = 0
+      }
     }
   }, [active, sessionId, load])
-
-  React.useEffect(() => {
-    if (!active) return undefined
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') setRevision((value) => value + 1)
-    }, 5000)
-    return () => clearInterval(timer)
-  }, [active])
-
-  React.useEffect(() => {
-    if (revision === 0) return
-    if (detail?.recording) load(true)
-  }, [revision, detail?.recording, load])
 
   React.useEffect(() => {
     if (!focus?.nonce) return
@@ -494,7 +578,10 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   const kind = view.kind || 'live'
   const speakerTab = (kind === 'meeting' || kind === 'link_video') && Object.keys(detail?.speakers || {}).length > 0
   const info = kindInfo(kind)
-  const transcripts = React.useMemo(() => mergeTranscripts(detail), [detail])
+  const transcripts = React.useMemo(() => mergeTranscripts(detail, {
+    rows: [...transcriptOverlay.rows.values()],
+    partials: [...transcriptOverlay.partials.values()]
+  }), [detail, transcriptOverlay])
   const marks = Array.isArray(detail?.marks) ? detail.marks : []
   const shots = Array.isArray(detail?.screenshots) ? detail.screenshots : []
   // 截图缩略图只挂最近的一批：原图是 1920×1080 的 JPEG，一条长直播能攒上千张。
@@ -2204,12 +2291,13 @@ function MediaPane({
   stageFullscreen = false, stageLayout = 'side', onStageLayout = () => {}, onToggleFullscreen = () => {},
   compact = false, onExpand = () => {}
 }) {
+  const [Hls, setHls] = React.useState(null)
   const [nativeHls] = React.useState(() => {
     try { return Boolean(document.createElement('video').canPlayType('application/vnd.apple.mpegurl')) } catch { return false }
   })
   // Chromium 对 HLS MIME 也返回 "maybe"（实际只能放 MP4 分片），不能只凭 canPlayType
   // 就跳过 hls.js：有 MediaSource 时一律走 hls.js，只有没有 MSE 的 Safari/AVPlayer 才用原生 HLS。
-  const mse = (() => { try { return Boolean(Hls.isSupported()) } catch { return false } })()
+  const mse = (() => { try { return Boolean(Hls?.isSupported()) } catch { return false } })()
   const nativeMode = nativeHls && !mse
   const [hlsError, setHlsError] = React.useState('')
   const [hlsGeneration, setHlsGeneration] = React.useState(0)
@@ -2228,10 +2316,21 @@ function MediaPane({
   // 出错时也保留 video 元素：时间戳跳转仍可用，重试时不用重新挂载。
   const videoLive = live && Boolean(hls) && supported && !hlsError
 
+  React.useEffect(() => {
+    if (!live || !hls || nativeHls || typeof MediaSource === 'undefined') return undefined
+    let cancelled = false
+    import(HLS_MODULE_URL).then((module) => {
+      if (!cancelled) setHls(() => module.default)
+    }).catch(() => {
+      if (!cancelled) setHlsError('failed')
+    })
+    return () => { cancelled = true }
+  }, [live, hls, nativeHls])
+
   // 直播边播边缓冲：分片/播放列表偶发失败很常见，不要一错就退回静态图；
   // 按次数重连，连不上才给错误提示与一次手动重试。
   React.useEffect(() => {
-    if (!live || !hls || !mse) return undefined
+    if (!live || !hls || !mse || !Hls) return undefined
     const video = mediaRef.current
     if (!video) return undefined
     let instance = null
@@ -2285,7 +2384,7 @@ function MediaPane({
       if (retryTimer) clearTimeout(retryTimer)
       try { instance?.destroy() } catch {}
     }
-  }, [live, hls, mse, sessionId, hlsGeneration, mediaRef])
+  }, [live, hls, mse, Hls, sessionId, hlsGeneration, mediaRef])
 
   // 开始采集后自动播放：先按有声播；被浏览器拦下就静音先出画面，
   // 再把“开启声音”交给一次点击，避免整块画面停在黑屏。
