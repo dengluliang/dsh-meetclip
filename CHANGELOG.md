@@ -7,6 +7,32 @@
 - 设置：**设置 → 会摘**
 - 后端是原 macOS 会摘的 fork，基线与改动见 [backend/UPSTREAM.md](backend/UPSTREAM.md)
 
+## 0.9.28 批量加入链接自动去重：预读即标记，提交兜底跳过
+
+发布日期：2026-12-09。
+
+- **现象**：批次浮层「批量加入新链接」或视频表单一次贴一批链接时，已经加过的链接要等提交后才逐条报「已有相同链接」；如果整批都重复，还得点「仍然加入重复链接」二次确认，重复行一直留在输入框里，看起来像没提交成功。预读阶段还会为这些链接白发请求。
+- **一个判定**：新增 `database.find_link_duplicate(normalized_url)`，预览和入队共用；同一条链接视频按平台归一化后只保留最早记录，任意状态都算「已添加过」（记录物理删除后可重新加入）。
+- **预读即标记**：`POST /api/link-videos/preview` 返回 `existing`（原记录 `id/title/status`），视频表单把卡片改成虚线并标注「已在库中，自动跳过」，从提交列表排除；底部提示「已在库中 N 条」，整批都重复时主按钮禁用、提示「无需再加入」。
+- **提交兜底跳过**：`POST /api/link-videos/batch` 对并发期间才出现的重复回 `{duplicate:true,skipped:true,existing}`，不再回 400，也不再接受 `allow_duplicate`（参数与「仍然加入重复链接」入口一起删除）；全部重复同样回 200 + `summary {added,skipped,failed,queue_full}`，重复行从输入框清掉，不占队列也不占批次号。Agent `meetclip_capture action=add_links` 同步返回 `summary` 和自动跳过说明。
+- **验证**：`node --test tests/*.test.mjs` **413/413**（新增 `tests/link-batch.test.mjs` 3 条：计数口径、提交后留框行、预读排除）；`backend/tests/run-all.sh` **34 个文件全 PASS**（`test_link_video` 新增全重复/混合批次与预览 `existing` 两条）；`build/interaction-smoke.mjs`、`build/render-smoke.mjs`、`build/setup-smoke.mjs`、`build/config-journey-smoke.mjs`、`build/feishu-smoke.mjs` 均 PASS；无头 Chrome 核对 `build/batch-dedupe-preview-{mixed,all}.png`。
+- **真机接口**：队列空闲后重启 8321 后端（pid 26234 → 37064），对库里已有的微博链接再提交 → **HTTP 200**、`results[0]` 带 `duplicate/skipped` 与 `existing.id=bc53823326d7`、`summary.skipped=1`，`/api/home` 记录总数保持 **70**（不再 400，也不新建记录、不占批次号）；同一 URL 调 `/api/link-videos/preview` → `existing.status=done`（0.8s）；带 `batch_id` 往已有批次追加同一链接同样 200/`skipped`，批次成员数保持 6、`total` 不变。
+- **部署**：`client.js`、`client.settings.js`、`backend/app/database.py`、`backend/app/routes/link_videos.py`、`src/host/tools.js` 已同步到 `~/.dsh/profiles/desktop/node_modules/@meetclip/dsh-meetclip`，逐文件 SHA-256 一致；改前备份 `~/.dsh/meetclip/backups/dsh-meetclip-pre-dedupe-20261209-104923.tgz`。刷新 DSH 页面即加载新前端；Agent 工具结果里的 `summary` 随 DSH 重启生效。
+
+## 0.9.27 前端尺度收口：字号/间距/层级 token 化、界面只留中文、设置面板按需加载
+
+发布日期：2026-12-09。
+
+- **现象**：同一套界面上「卡片正文」有的地方 11px、有的 11.5px、有的 12.5px，看起来忽大忽小；`z-index` 全站 30 个裸数字，没有名字也没有顺序，`toast` 盖住按钮、撤销条压住提示条这类层级 bug 只能靠记数字来躲；`i18n` 里备着 zh/en 两套字典，但 `localStorage['meetclip.locale']` 全仓没有写入点，`settings.language` 也没有读者——英文只会出现在手动改 localStorage 的情况下。
+- **字号**：26 个取值 481 处 → **7 档 token**（`--mc-fs-2xs…2xl` = 10/11/12/13/15/18/24，中文正文 12px 起）；装饰性大数字 34/44/58/74 不参与归并，保留裸值。
+- **间距**：`margin/padding/gap` 24 个数值 1204 处 → **6 个 token**（`--mc-sp-hair/1…5` = 2/4/8/12/16/24）；负间距（叠压、收紧）与 40px 以上的结构性偏移刻意保留，它们表达的是相对关系而不是尺度。
+- **层级**：53 处 `z-index` 声明 → **6 层**（`base 0 / dock 30 / toast 40 / popover 50 / modal 60 / critical 70`），同层压盖用 `calc(var(--mc-z-*) + n)`；首页散落与卡包那套取值按约定**不动**。
+- **界面只留中文**：删掉 en 字典（`i18n.js` 991 → 504 行，字典 465 键零重复），`translator()` 恒定返回中文；`locale.register` 仍注册 zh 到 `zh-CN/zh/en/en-US` 四个 id，宿主切英文时面板也是中文，而不会一半英文一半中文。首屏 -16.8 KiB。
+- **records store**：新增 `client-src/lib/records-bus.js` 作为记录列表唯一事实来源——订阅数驱动轮询启停（无人看就停）、并发 `refreshRecords()` 合并成一次请求、「打开哪条记录」的意图落库而不是靠 Panel→RecordsBrowser 逐层传 prop；`RecordsBrowser` 不再自己 3 秒轮询，`Panel` 也不再持 `focus` 状态与 `nonce` 对账。
+- **按需加载**：设置页 / 首次配置向导 / 备份（合计 166 KiB）拆成 `client.settings.js`，走 DSH 宿主的 package-local chunk 契约（`require.async('./client.settings.js')`，产物与 `client.js` 同目录，**不需要新增 Host 路由**）；首次打开设置才下载，顶栏「设置」指针一搭上就开始预取。首屏 `client.js` 849,747 → **734,775 B**（gzip 213 → 188 KiB），`client.settings.js` 170,488 B（gzip 42 KiB，其中 56.8 KiB 是与主入口重复的共享组件）。chunk 没到时弹层仍保留标题栏与「关闭设置」按钮，加载失败给可点的「重试」。
+- **验证**：`node --test tests/*.test.mjs` **404/404**（新增 `client-chunks` 4 条：文件名符合宿主 `CLIENT_CHUNK` 正则、构建脚本/`package.json`/更新完整性检查四处清单不走散、产物注册头带 `chunk` 字段、无 `require.async` 时只 reject 不崩）；`render / interaction / setup / config-journey / feishu` 五个 smoke 全通过；遮挡几何校验 3/3；真实 E2E（真 Chrome + 真剪贴板 + 真后端 8321）**13/13**，新增场景「首屏 resource timeline 里 0 条 `client.settings.js` → 点设置后 1 条」。
+- **部署**：本次只改 client（Host 仅 `update.js` 加了一行完整性检查），把 `client.js` + `client.settings.js` 同步到已安装副本后重载面板即可；若设置点开显示「界面没加载出来」，说明该副本缺 `client.settings.js`。
+
 ## 0.9.26 性能优化：SSE 增量渲染、首屏拆包与音频分片回收
 
 发布日期：2026-12-08。

@@ -30,7 +30,6 @@ class LinkBatchItem(BaseModel):
     url: str
     title: str = Field(default="", max_length=500)
     thumbnail: str = Field(default="", max_length=2000)
-    allow_duplicate: bool = False
     transcription_mode: Literal["auto", "asr"] = "auto"
     subtitle_track_id: str | None = Field(default=None, max_length=160)
 
@@ -54,15 +53,23 @@ def precheck(req: PrecheckReq):
 
 @router.post("/api/link-videos/preview")
 def link_preview(req: PrecheckReq):
-    return link_video.preview(req.url)
+    result = link_video.preview(req.url)
+    # 预读阶段就把「已在库中」交给表单：重复链接在输入框里直接标记自动跳过，不用等到提交才发现。
+    duplicate = db.find_link_duplicate(link_video.normalize_url(req.url))
+    if duplicate:
+        result["existing"] = duplicate
+    return result
 
 
 @router.post("/api/link-videos/batch")
 def link_batch(req: LinkBatchReq):
+    """立即入队：只做平台、重复和队列容量检查；链接有效性、时长和字幕语言放到任务的准备阶段。
+
+    已在库中的链接自动跳过（结果里带 `duplicate`/`skipped` 和原记录），不再返回需要二次确认的错误。
+    """
     if req.calendar_event_id:
         import calendar_service
         calendar_service.require_event(req.calendar_event_id)
-    """立即入队：只做平台、重复和队列容量检查；链接有效性、时长和字幕语言放到任务的准备阶段。"""
     if not req.items:
         raise HTTPException(400, "至少添加一条链接")
     if len(req.items) > link_video.MAX_QUEUE:
@@ -99,6 +106,7 @@ def link_batch(req: LinkBatchReq):
                 continue
         prepared.append((index, item, normalized, platform, info, summary))
     created = []
+    skipped = 0
     with db.transaction():
         remaining = link_video.MAX_QUEUE - db.count_active_link_jobs()
         for index, item, normalized, platform, info, summary in prepared:
@@ -108,14 +116,14 @@ def link_batch(req: LinkBatchReq):
                                         "message": f"队列已满（上限 {link_video.MAX_QUEUE} 条），"
                                                    "这条先没加入；等前面的处理完再贴一次"}))
                 continue
-            duplicate = db.one(
-                "SELECT id,title,status FROM sessions WHERE kind='link_video' AND normalized_url=? "
-                "ORDER BY created_at DESC LIMIT 1", (normalized,)
-            )
-            if duplicate and not item.allow_duplicate:
-                results.append((index, {"ok": False, "duplicate": True, "url": item.url,
+            # 全库去重：同一条链接（按平台归一化）只保留最早那条记录，重复的自动跳过。
+            duplicate = db.find_link_duplicate(normalized)
+            if duplicate:
+                skipped += 1
+                results.append((index, {"ok": False, "duplicate": True, "skipped": True,
+                                        "url": item.url, "title": duplicate.get("title") or "",
                                         "existing": duplicate,
-                                        "message": "已有相同链接，可确认后再次添加"}))
+                                        "message": "已在库中，已自动跳过"}))
                 continue
             sid = uuid.uuid4().hex[:12]
             info = info or {}
@@ -141,6 +149,13 @@ def link_batch(req: LinkBatchReq):
             remaining -= 1
             results.append((index, {"ok": True, "id": sid, "title": title, "url": item.url}))
     results = [result for _, result in sorted(results, key=lambda pair: pair[0])]
+    summary = {
+        "added": len(created),
+        "skipped": skipped,
+        "failed": sum(1 for row in results if not row.get("ok") and not row.get("duplicate")
+                      and not row.get("queue_full")),
+        "queue_full": sum(1 for row in results if row.get("queue_full")),
+    }
     batch = None
     # 多条链接一次提交时聚合成批次卡；单条保持原来的单卡行为。
     # 指定 batch_id 时始终续排到已有批次（单条也续排），并延续原来的批次标题与创建时间。
@@ -168,9 +183,10 @@ def link_batch(req: LinkBatchReq):
             db.update_meta(sid, batch={**batch, "index": start_index + offset})
     for sid in created:
         link_video.manager.add(sid)
-    if not any(x.get("ok") for x in results):
-        return JSONResponse(status_code=400, content={"ok": False, "results": results})
-    payload = {"ok": True, "results": results}
+    # 全部重复不是失败：没有新增也没有重复才回 400（全部是不支持/队列已满等）。
+    if not created and not skipped:
+        return JSONResponse(status_code=400, content={"ok": False, "results": results, "summary": summary})
+    payload = {"ok": True, "results": results, "summary": summary}
     if existing_batch:
         payload["appended"] = True
     if batch:

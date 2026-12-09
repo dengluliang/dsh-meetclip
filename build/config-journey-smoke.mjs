@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import vm from 'node:vm'
 import { createRequire } from 'node:module'
+import { installModuleLoader } from './loader-harness.mjs'
 
 const require = createRequire(import.meta.url)
 const React = require('react')
@@ -16,7 +17,6 @@ const json = (data, status = 200) => ({ ok: status < 400, status, text: async ()
 globalThis.window = globalThis
 globalThis.addEventListener = () => {}
 globalThis.removeEventListener = () => {}
-globalThis.__ModuleLoader__ = { load(entry) { globalThis.__entry = entry } }
 globalThis.styles = { insert() { return () => {} } }
 globalThis.localStorage = {
   getItem: (key) => (key === 'meetclip.settingsTab' ? 'models' : null),
@@ -70,8 +70,9 @@ globalThis.fetch = async (url, options = {}) => {
 }
 globalThis.EventSource = class { close() {} }
 
+const harness = installModuleLoader({ react: React })
 vm.runInThisContext(fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8'))
-const plugin = globalThis.__entry.factory((name) => { if (name === 'react') return React; throw new Error(name) })
+const plugin = harness.entry.factory(harness.require)
 let Settings
 plugin.apply({
   get: () => undefined,

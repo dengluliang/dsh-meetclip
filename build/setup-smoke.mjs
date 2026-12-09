@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import vm from 'node:vm'
 import { createRequire } from 'node:module'
+import { installModuleLoader } from './loader-harness.mjs'
 const require = createRequire(import.meta.url)
 const React = require('react')
 const TestRenderer = require('react-test-renderer')
@@ -39,7 +40,6 @@ const feishuStatus = () => json({
 globalThis.window = globalThis
 globalThis.addEventListener = () => {}
 globalThis.removeEventListener = () => {}
-globalThis.__ModuleLoader__ = { load(entry) { globalThis.__entry = entry } }
 globalThis.styles = { insert() { return () => {} } }
 globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} }
 globalThis.document = { visibilityState: 'visible', querySelector: () => null, activeElement: null }
@@ -100,8 +100,9 @@ globalThis.fetch = async (url, options = {}) => {
   return json({})
 }
 globalThis.EventSource = class { close() {} }
+const harness = installModuleLoader({ react: React })
 vm.runInThisContext(fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8'))
-const plugin = globalThis.__entry.factory((name) => { if (name === 'react') return React; throw new Error(name) })
+const plugin = harness.entry.factory(harness.require)
 let Main
 plugin.apply({ get: () => undefined, effect: (cb) => cb(), slots: { inject: (_n, cb) => cb(), register: (o, C) => { if (o.name === 'main') Main = C; return () => {} } } })
 setTimeout(() => { console.error('setup smoke timeout'); process.exit(1) }, 30000).unref()

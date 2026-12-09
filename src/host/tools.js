@@ -91,11 +91,11 @@ function buildDefinitions(runtime, ctx) {
     }),
     definition({
       name: 'meetclip_capture',
-      description: 'Create and control MeetClip work: check/start a Bilibili live capture, preview or add video links, register any web link (Feishu document, WeChat article, generic webpage) as an @-mention card, import a local meeting file, inspect or cancel queued work.',
+      description: 'Create and control MeetClip work: check/start a Bilibili live capture, preview or add video links (links already in the library are skipped automatically), register any web link (Feishu document, WeChat article, generic webpage) as an @-mention card, import a local meeting file, inspect or cancel queued work.',
       parameters: objectSchema({
         action: enumField('Operation', ['precheck_live', 'start_live', 'preview_link', 'add_links', 'add_link', 'add_doc', 'import_meeting', 'stop', 'cancel_task', 'queue_status'], true),
         url: stringField('Live or video URL for the URL actions; any http(s) link for add_link/add_doc (Feishu document, WeChat article, webpage).'),
-        urls: arrayField('Video URLs for action=add_links (max 20).'),
+        urls: arrayField('Video URLs for action=add_links (max 20); links already in the library are skipped.'),
         session_id: stringField('Record id for stop or cancel_task.'),
         path: stringField('Local audio/video path for import_meeting; must be inside MeetClip data or uploads.'),
         title: stringField('Optional title for start_live, import_meeting, add_link or add_doc.'),
@@ -121,40 +121,19 @@ function buildDefinitions(runtime, ctx) {
     }),
     definition({
       name: 'meetclip_marks',
-      description: 'Read and edit timestamped marks (bookmarks with notes) on one MeetClip record.',
+      description: 'Read timestamped marks (bookmarks with notes) on one MeetClip record. Marks are read-only: new marks cannot be created, edited or deleted any more; existing marks stay readable and exportable.',
       parameters: objectSchema({
-        action: enumField('Operation', ['list', 'add', 'update', 'delete'], true),
-        session_id: stringField('Record id.', true),
-        mark_id: numberField('Mark id for update/delete.'),
-        ts: numberField('Media timestamp in seconds for add.'),
-        note: stringField('Mark note or annotation.')
+        action: enumField('Operation', ['list'], true),
+        session_id: stringField('Record id.', true)
       }),
       execute: async (args) => {
         const action = String(args.action || 'list')
         const id = requireString(args.session_id, 'session_id')
-        if (action === 'list') return safe(async () => {
+        if (action !== 'list') return { ok: false, code: 'bad_action', message: 'Marks are read-only; only list is supported.' }
+        return safe(async () => {
           const detail = await json(runtime, `/api/sessions/${encodeURIComponent(id)}`)
           return { ok: true, session_id: id, marks: (detail.marks || []).map(compactMark) }
         })
-        if (action === 'add') return safe(async () => {
-          const value = await post(runtime, `/api/sessions/${encodeURIComponent(id)}/marks`, {
-            ts: number(args.ts, 0), note: String(args.note || '')
-          })
-          return { ok: true, mark_id: value.id, session_id: id }
-        })
-        if (action === 'update') return safe(async () => {
-          const markId = number(args.mark_id, null)
-          if (!markId) return { ok: false, code: 'missing_argument', message: 'mark_id is required for update' }
-          await patch(runtime, `/api/marks/${markId}`, { ts: number(args.ts, 0), note: String(args.note || '') })
-          return { ok: true, mark_id: markId }
-        })
-        if (action === 'delete') return safe(async () => {
-          const markId = number(args.mark_id, null)
-          if (!markId) return { ok: false, code: 'missing_argument', message: 'mark_id is required for delete' }
-          await del(runtime, `/api/marks/${markId}`)
-          return { ok: true, mark_id: markId }
-        })
-        return { ok: false, code: 'bad_action', message: `Unsupported action: ${action}` }
       }
     }),
     definition({
@@ -560,10 +539,14 @@ async function addLinks(runtime, args) {
     }))
     const body = { items }
     const result = await post(runtime, '/api/link-videos/batch', body)
+    const skipped = Number(result?.summary?.skipped) || 0
     return {
       ok: Boolean(result?.ok),
+      summary: result?.summary,
+      note: skipped ? `${skipped} link(s) were already in the library and were skipped automatically.` : undefined,
       results: (result?.results || []).map((row) => ({
-        ok: row.ok, id: row.id, url: row.url, title: row.title, duplicate: row.duplicate, message: row.message
+        ok: row.ok, id: row.id, url: row.url, title: row.title,
+        duplicate: row.duplicate, skipped: row.skipped, message: row.message
       }))
     }
   })

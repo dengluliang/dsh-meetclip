@@ -4,9 +4,9 @@ from database import db
 from calendar_search import backfill
 from query_scope import record_condition as scope_record_condition
 
-KINDS = ('live','link_video','meeting','calendar')
-PRIORITY = {'title':0,'notes':1,'minutes':1,'description':2,'quote':2,'transcript':3,'mark':4,'ocr':5,'speaker':6,'location':6,'source':7}
-LABELS = {'title':'标题','notes':'笔记','minutes':'纪要','description':'日程说明','quote':'引用摘录','transcript':'转录原文','mark':'标记批注','ocr':'截图文字','speaker':'发言人','location':'地点','source':'来源链接'}
+KINDS = ('live','link_video','meeting','doc','note','pack','calendar')
+PRIORITY = {'title':0,'notes':1,'minutes':1,'description':2,'quote':2,'transcript':3,'content':3,'mark':4,'ocr':5,'speaker':6,'location':6,'source':7}
+LABELS = {'title':'标题','notes':'笔记','minutes':'纪要','description':'日程说明','quote':'引用摘录','transcript':'转录原文','content':'正文','mark':'标记批注','ocr':'截图文字','speaker':'发言人','location':'地点','source':'来源链接'}
 
 
 def matches(text, q):
@@ -141,6 +141,39 @@ def _search(q, kind='all', offset=0, limit=50, scope=None, date_start=None, date
             if s:
                 add('session:'+sid,{'kind':s['kind'] or 'live','title':s['title'],'date':s['created_at'],'offline':False,'status':''},
                     field,row['text'],{'session_id':sid,'pane':field,'time':row['ts'],'item_id':str(row['id'])})
+    # 记录之外的卡片：链接卡片、便利签、卡包也进同一套结果。数据量很小（几十条），
+    # 逐条走 add() 与记录共用片段/优先级逻辑。
+    if include_counts or kind in ('all', 'doc'):
+        for row in db.query('SELECT key,url,doc_type,title,search,content,meta,updated_at FROM doc_cards'):
+            key = row.get('key') or ''
+            if not key:
+                continue
+            base = {'kind': 'doc', 'title': row.get('title') or '链接卡片', 'date': row.get('updated_at') or 0,
+                    'offline': False, 'status': ''}
+            target = {'doc_key': key, 'url': row.get('url') or '', 'pane': 'doc'}
+            add('doc:' + key, base, 'title', row.get('title') or '', target)
+            add('doc:' + key, base, 'content', row.get('content') or row.get('search') or '', target)
+    if include_counts or kind in ('all', 'note'):
+        for row in db.query('SELECT id,text,kind,created_at,updated_at FROM sticky_notes'):
+            note_id = row.get('id') or ''
+            text = str(row.get('text') or '')
+            if not note_id or not text:
+                continue
+            title = text.strip().split('\n')[0][:60] or ('待办清单' if row.get('kind') == 'todo' else '便利签')
+            base = {'kind': 'note', 'title': title, 'date': row.get('updated_at') or row.get('created_at') or 0,
+                    'offline': False, 'status': '待办' if row.get('kind') == 'todo' else ''}
+            target = {'note_id': note_id, 'pane': 'note'}
+            add('note:' + note_id, base, 'title', title, target)
+            add('note:' + note_id, base, 'notes', text, target)
+    if include_counts or kind in ('all', 'pack'):
+        for row in db.query('SELECT id,title,created_at,updated_at FROM card_packs'):
+            pack_id = row.get('id') or ''
+            if not pack_id:
+                continue
+            base = {'kind': 'pack', 'title': row.get('title') or '卡包', 'date': row.get('updated_at') or row.get('created_at') or 0,
+                    'offline': False, 'status': ''}
+            target = {'pack_id': pack_id, 'pane': 'pack'}
+            add('pack:' + pack_id, base, 'title', row.get('title') or '', target)
     calendar_enabled = include_counts or kind in ('all', 'calendar')
     resource_sql = ('SELECT t.*,r.removed,COALESCE(a.connected,0) connected'+
                     (',se.id allowed_event_id,se.start allowed_event_start,se.cancelled allowed_event_cancelled' if scoped else '')+

@@ -1,8 +1,12 @@
 import {
-  backendAction, deleteSessions, deps, duplicateSession, listSessions, meetingOptions,
+  backendAction, deleteSessions, deps, duplicateSession, meetingOptions,
   renameSession, revealRecord
 } from '../lib/api.js'
 import { clock, dateTime, duration, groupSessions, kindInfo, statusTone } from '../lib/format.js'
+import { filterLabel } from '../lib/kinds.js'
+import {
+  consumeRecordFocus, getRecords, refreshRecords, subscribeRecords
+} from '../lib/records-bus.js'
 import { SessionDetail } from './SessionDetail.jsx'
 import { ContextMenu, useContextMenu } from './ContextMenu.jsx'
 
@@ -29,10 +33,10 @@ function copyText(text) {
   }
 }
 
-export function RecordsBrowser({ t, statusData, onStatusRefresh, focus, onFocusConsumed }) {
-  const [sessions, setSessions] = React.useState([])
-  const [loading, setLoading] = React.useState(true)
-  const [error, setError] = React.useState('')
+export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
+  // 列表、「打开哪条记录」都在 records-bus 里：这里只订阅，不再自己轮询。
+  const [records, setRecords] = React.useState(getRecords)
+  const { sessions, loading, error, focus } = records
   const [filter, setFilter] = React.useState(() => localStorage.getItem('meetclip.filter') || 'all')
   const [query, setQuery] = React.useState('')
   const [selectedId, setSelectedId] = React.useState(() => localStorage.getItem('meetclip.selected') || '')
@@ -49,40 +53,27 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh, focus, onFocusC
   const listRef = React.useRef(null)
   const { menu, open: openMenu, close: closeMenu } = useContextMenu()
 
-  const load = React.useCallback(async (quiet = true) => {
-    if (!quiet) setLoading(true)
-    try {
-      const rows = await listSessions()
-      setSessions(Array.isArray(rows) ? rows : [])
-      setError('')
-      if (Array.isArray(rows) && rows.length > 0) {
-        const remembered = localStorage.getItem('meetclip.selected')
-        let target = pinnedRef.current || selectedId
-        if (!pinnedRef.current && (!target || !rows.some((row) => row.id === target))) {
-          target = remembered && rows.some((row) => row.id === remembered) ? remembered : rows[0].id
-        }
-        if (pinnedRef.current && rows.some((row) => row.id === pinnedRef.current)) pinnedRef.current = ''
-        if (target !== selectedId) setSelectedId(target)
-        setSelectedIds((current) => {
-          const next = new Set([...current].filter((id) => rows.some((row) => row.id === id)))
-          if (next.size === 0 && target) next.add(target)
-          return next
-        })
-      }
-    } catch (failure) {
-      setError(failure?.message || String(failure))
-    } finally {
-      setLoading(false)
-    }
-  }, [selectedId])
+  // 订阅即开轮询，最后一个订阅者走了就停（见 records-bus）。
+  React.useEffect(() => subscribeRecords(setRecords), [])
 
+  // 列表到了以后校正选中项：优先「刚被定位的那条」，其次记住的那条，最后第一条。
   React.useEffect(() => {
-    load(false)
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') load(true)
-    }, 3000)
-    return () => clearInterval(timer)
-  }, [load])
+    if (!sessions.length) return
+    const remembered = localStorage.getItem('meetclip.selected')
+    let target = pinnedRef.current || selectedId
+    if (!pinnedRef.current && (!target || !sessions.some((row) => row.id === target))) {
+      target = remembered && sessions.some((row) => row.id === remembered) ? remembered : sessions[0].id
+    }
+    if (pinnedRef.current && sessions.some((row) => row.id === pinnedRef.current)) pinnedRef.current = ''
+    if (target !== selectedId) setSelectedId(target)
+    setSelectedIds((current) => {
+      const next = new Set([...current].filter((id) => sessions.some((row) => row.id === id)))
+      if (next.size === 0 && target) next.add(target)
+      return next
+    })
+    // selectedId 故意不进依赖：这个 effect 是「列表变了」触发的校正，不是「选中变了」。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessions])
 
   // 首页卡片 / 搜索结果 / 新建采集把「要看的记录」交给资料库：选中它，必要时放宽左列
   // 类型筛选让该行可见；数据到位后把这一行滚进视野。
@@ -103,8 +94,8 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh, focus, onFocusC
   React.useEffect(() => {
     if (!focus?.id || focus.id !== selectedId) return
     setAppliedFocus(focus.nonce)
-    onFocusConsumed?.()
-  }, [focus?.id, focus?.nonce, selectedId, onFocusConsumed])
+    consumeRecordFocus()
+  }, [focus?.id, focus?.nonce, selectedId])
 
   // 目标行可能在列表下方（例如批次里的旧记录）：只对刚打开的那次定位滚动一次。
   React.useEffect(() => {
@@ -262,7 +253,7 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh, focus, onFocusC
     if (!next || next === session.title) return
     try {
       await renameSession(session.id, next)
-      await load(true)
+      await refreshRecords()
       setToast('已重命名')
     } catch (failure) {
       setToast(failure?.message || '重命名失败')
@@ -272,7 +263,7 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh, focus, onFocusC
   async function duplicate(session) {
     try {
       const created = await duplicateSession(session.id)
-      await load(true)
+      await refreshRecords()
       if (created?.id) {
         setSelectedId(created.id)
         setSelectedIds(new Set([created.id]))
@@ -297,7 +288,7 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh, focus, onFocusC
           const deleted = Array.isArray(result?.deleted) ? result.deleted : rows.map((row) => row.id)
           if (deleted.includes(selectedId)) { setSelectedId(''); pinnedRef.current = '' }
           setSelectedIds((current) => new Set([...current].filter((id) => !deleted.includes(id))))
-          await load(true)
+          await refreshRecords()
           if (Array.isArray(result?.failed) && result.failed.length) {
             setToast(`${result.failed.length} 条记录未能删除：${result.failed[0]?.message || '未知原因'}`)
           } else {
@@ -373,9 +364,9 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh, focus, onFocusC
     try {
       await backendAction('start')
       onStatusRefresh?.()
-      await load(false)
+      await refreshRecords({ quiet: false })
     } catch (failure) {
-      setError(failure?.message || String(failure))
+      setToast(failure?.message || String(failure))
     } finally {
       setStarting(false)
     }
@@ -386,7 +377,7 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh, focus, onFocusC
       <aside className="mc-side">
         <div className="mc-side-head">
           <div className="mc-side-title">
-            <strong>资料库</strong>
+            <strong>记录</strong>
             <span>{filtered.length} 条</span>
           </div>
           <input
@@ -408,7 +399,7 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh, focus, onFocusC
                 data-active={filter === id}
                 onClick={() => setFilter(id)}
               >
-                {t(`list.${id}`)}
+                {filterLabel(id, t(`list.${id}`))}
               </button>
             ))}
           </div>
@@ -479,7 +470,7 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh, focus, onFocusC
           {error ? (
             <div className="mc-foot-error" role="alert">
               <span>{t('list.error')}</span>
-              <button type="button" className="mc-button mc-button-small" onClick={() => load(false)}>{t('common.retry')}</button>
+              <button type="button" className="mc-button mc-button-small" onClick={() => refreshRecords({ quiet: false })}>{t('common.retry')}</button>
             </div>
           ) : null}
           {!envReady ? (
@@ -504,9 +495,9 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh, focus, onFocusC
             backendStopped={backendStopped}
             onBackendRefresh={onStatusRefresh}
             focus={detailFocus}
-            onChanged={() => load(true)}
-            onDeleted={() => { pinnedRef.current = ''; setSelectedId(''); setSelectedIds(new Set()); load(false) }}
-            onCreated={(id) => { pinnedRef.current = id; setSelectedId(id); setSelectedIds(new Set([id])); load(true) }}
+            onChanged={() => refreshRecords()}
+            onDeleted={() => { pinnedRef.current = ''; setSelectedId(''); setSelectedIds(new Set()); refreshRecords({ quiet: false }) }}
+            onCreated={(id) => { pinnedRef.current = id; setSelectedId(id); setSelectedIds(new Set([id])); refreshRecords() }}
           />
         ) : (
           <Welcome t={t} />

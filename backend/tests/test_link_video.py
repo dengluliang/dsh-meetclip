@@ -199,6 +199,55 @@ class LinkVideoTests(unittest.TestCase):
         self.assertEqual(session["normalized_url"], "https://x.com/i/web/status/123456")
         self.assertEqual(session["title"], "同一帖子")
 
+    def test_batch_auto_skips_links_already_in_library(self):
+        self.queue.pause()
+        url = "https://www.bilibili.com/video/BVdupeone"
+        other = "https://www.bilibili.com/video/BVdupetwo"
+        first = self.client.post("/api/link-videos/batch", json={"items": [{"url": url}]})
+        self.assertEqual(first.status_code, 200, first.text)
+        first_id = first.json()["results"][0]["id"]
+
+        # 全库重复不是错误：提交整批重复也回 200，并逐条说明已有哪条记录。
+        repeated = self.client.post("/api/link-videos/batch", json={"items": [
+            {"url": url}, {"url": url, "title": "换个标题也不算新链接"}]})
+        self.assertEqual(repeated.status_code, 200, repeated.text)
+        payload = repeated.json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["summary"], {"added": 0, "skipped": 2, "failed": 0, "queue_full": 0})
+        for row in payload["results"]:
+            self.assertFalse(row["ok"])
+            self.assertTrue(row["duplicate"])
+            self.assertTrue(row["skipped"])
+            self.assertEqual(row["existing"]["id"], first_id)
+        self.assertEqual(len(self.db.list_sessions()), 1)
+
+        # 一批里混着新链接和重复链接：新的照常入队，重复的自动跳过，不阻塞整批。
+        mixed = self.client.post("/api/link-videos/batch", json={"items": [
+            {"url": url}, {"url": other}]})
+        self.assertEqual(mixed.status_code, 200, mixed.text)
+        mixed_payload = mixed.json()
+        self.assertEqual(mixed_payload["summary"]["added"], 1)
+        self.assertEqual(mixed_payload["summary"]["skipped"], 1)
+        self.assertEqual([row["ok"] for row in mixed_payload["results"]], [False, True])
+        self.assertEqual(mixed_payload["results"][0]["existing"]["id"], first_id)
+        self.assertEqual(len(self.db.list_sessions()), 2)
+
+    def test_preview_marks_link_already_in_library(self):
+        self.queue.pause()
+        url = "https://www.bilibili.com/video/BVpreviewdupe"
+        created = self.client.post("/api/link-videos/batch", json={"items": [{"url": url}]})
+        self.assertEqual(created.status_code, 200, created.text)
+        created_row = created.json()["results"][0]
+        info = {"title": "已在库中的视频", "duration": 30, "uploader": "作者"}
+        with patch.object(self.link, "_info_cached", return_value=info):
+            preview = self.client.post("/api/link-videos/preview", json={"url": url})
+            fresh = self.client.post("/api/link-videos/preview",
+                                     json={"url": "https://www.bilibili.com/video/BVfreshone"})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()["existing"]["id"], created_row["id"])
+        self.assertEqual(preview.json()["existing"]["title"], created_row["title"])
+        self.assertNotIn("existing", fresh.json())
+
     def test_x_batch_downloads_one_video_per_job_and_uses_existing_transcription(self):
         from yt_dlp.extractor.twitter import TwitterIE
 

@@ -1,7 +1,6 @@
 import { globalSearch } from '../lib/api.js'
 import { dateTime } from '../lib/format.js'
-
-const SCOPES = ['all', 'live', 'link_video', 'meeting']
+import { SEARCH_SCOPES, filterLabel } from '../lib/kinds.js'
 
 export function GlobalSearchDialog({ t, onClose, onOpenResult, initialQuery = '' }) {
   const [query, setQuery] = React.useState(initialQuery)
@@ -67,9 +66,9 @@ export function GlobalSearchDialog({ t, onClose, onOpenResult, initialQuery = ''
           <button type="button" className="mc-icon-button" onClick={onClose} aria-label="关闭">×</button>
         </div>
         <div className="mc-filters">
-          {SCOPES.map((id) => (
-            <button key={id} type="button" className="mc-chip mc-chip-button" data-active={scope === id} onClick={() => setScope(id)}>
-              {scopeLabel(id)}{counts[id] ? ` ${counts[id]}` : ''}
+          {SEARCH_SCOPES.map((item) => (
+            <button key={item.id} type="button" className="mc-chip mc-chip-button" data-active={scope === item.id} onClick={() => setScope(item.id)}>
+              {item.label}{counts[item.id] ? ` ${counts[item.id]}` : ''}
             </button>
           ))}
         </div>
@@ -105,7 +104,7 @@ export function GlobalSearchDialog({ t, onClose, onOpenResult, initialQuery = ''
 }
 
 function scopeLabel(id) {
-  return ({ all: '全部', live: '直播', link_video: '视频', meeting: '会议' })[id] || id
+  return filterLabel(id, id)
 }
 
 function highlight(text, query) {

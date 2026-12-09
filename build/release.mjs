@@ -68,7 +68,9 @@ try {
     if (built.name !== manifest.name || built.version !== version) {
       fail(`打包结果与 package.json 不一致：${built.name}@${built.version}`)
     }
-    if (!extracted.files.includes('client.js')) fail('打包结果缺少 client.js')
+    for (const asset of ['client.js', 'client.settings.js']) {
+      if (!extracted.files.includes(asset)) fail(`打包结果缺少 ${asset}`)
+    }
   } finally {
     fs.rmSync(stage, { recursive: true, force: true })
   }

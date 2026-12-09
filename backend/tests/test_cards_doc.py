@@ -222,6 +222,31 @@ class DocCardTests(unittest.TestCase):
         self.assertEqual(listed["cards"][0]["source"], "web")
         self.assertEqual(listed["cards"][0]["site"], "示例站点")
 
+    def test_route_delete_removes_card_file_and_listing(self):
+        created = self.client.post("/api/cards/doc", json={
+            "url": WEB_URL,
+            "title": "待删除网页",
+            "content": "网页正文。",
+        })
+        self.assertEqual(created.status_code, 200, created.text)
+        key = created.json()["card"]["key"]
+        self.assertEqual(len(self.card_files()), 1)
+        self.assertEqual(len(self.cards.home_documents()), 1)
+        self.assertEqual(self.cards.list_cards("待删除网页")["total"], 1)
+
+        deleted = self.client.delete(f"/api/cards/doc/{key}")
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertEqual(deleted.json()["key"], key)
+        self.assertTrue(deleted.json()["removed"])
+        self.assertEqual(self.card_files(), [])
+        self.assertEqual(self.cards.home_documents(), [])
+        self.assertEqual(self.cards.list_cards("待删除网页")["total"], 0)
+        self.assertEqual(self.client.get("/api/cards", params={"q": "待删除网页"}).json()["total"], 0)
+
+        again = self.client.delete(f"/api/cards/doc/{key}")
+        self.assertEqual(again.status_code, 404, again.text)
+        self.assertEqual(self.client.delete("/api/cards/doc/not-a-key").status_code, 404)
+
     def test_route_rejects_private_host(self):
         response = self.client.post("/api/cards/doc", json={"url": "http://127.0.0.1:8080/secret"})
         self.assertEqual(response.status_code, 400, response.text)

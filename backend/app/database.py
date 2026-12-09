@@ -820,6 +820,20 @@ class DB:
         self.execute(f"UPDATE link_jobs SET {keys} WHERE session_id=?",
                      list(fields.values()) + [sid])
 
+    def find_link_duplicate(self, normalized_url):
+        """去重的唯一判定：同一条链接视频在库里存在任意状态的记录，就算已经添加过。
+
+        预览（标记「已在库中」）和批量入队（自动跳过）都走这里，避免两处规则走散。
+        被删除的记录是物理删除，删掉后可以重新加入。
+        """
+        if not normalized_url:
+            return None
+        return self.one(
+            "SELECT id,title,status,created_at FROM sessions WHERE kind='link_video' AND normalized_url=? "
+            "ORDER BY created_at DESC LIMIT 1",
+            (normalized_url,),
+        )
+
     def count_active_link_jobs(self):
         row = self.one(
             "SELECT COUNT(*) AS n FROM link_jobs WHERE job_state IN "

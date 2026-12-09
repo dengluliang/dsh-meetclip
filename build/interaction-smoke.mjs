@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import vm from 'node:vm'
 import { createRequire } from 'node:module'
+import { installModuleLoader } from './loader-harness.mjs'
 
 const require = createRequire(import.meta.url)
 const React = require('react')
@@ -153,7 +154,6 @@ function json(data, ok = true, status = 200) {
 }
 
 globalThis.window = {
-  __ModuleLoader__: { load(entry) { globalThis.__entry = entry } },
   addEventListener() {}, removeEventListener() {},
   matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
 }
@@ -187,11 +187,15 @@ globalThis.document = {
 }
 const clipboardWrites = []
 const clipboardImageItems = []
+// 剪贴板识别：首页挂载后第一次扫描就能读到这条直播链接（真实环境靠 1.8s 轮询）。
+let clipboardReadText = 'https://live.bilibili.com/21452505'
+let clipboardReads = 0
 try {
   Object.defineProperty(globalThis, 'navigator', {
     value: {
       language: 'zh-CN',
       clipboard: {
+        readText: async () => { clipboardReads += 1; return clipboardReadText },
         writeText: async (text) => { clipboardWrites.push(String(text)) },
         write: async (items) => { clipboardImageItems.push(...items) }
       }
@@ -232,6 +236,8 @@ const renameCalls = []
 const interactionCalls = []
 const linkBatchBodies = []
 const retryLinkCalls = []
+// 预读接口调用记录：用来证明「批量提示只填表、不自动预读」。
+const linkPreviewCalls = []
 const meetingImportBodies = []
 globalThis.fetch = async (url, options = {}) => {
   const target = String(url)
@@ -263,7 +269,14 @@ globalThis.fetch = async (url, options = {}) => {
     })
   }
   if (target.includes('/api/link-videos/preview')) {
-    return json(linkPreviewResult)
+    linkPreviewCalls.push(target)
+    // 批次里已有的链接在预读时就回 existing：表单据此自动跳过，不等到提交。
+    const body = JSON.parse(String(options.body || '{}'))
+    const known = (homePayload.batches || []).flatMap((batch) => batch.members || [])
+      .find((member) => member.source_url === body.url)
+    return json(known
+      ? { ...linkPreviewResult, existing: { id: known.id, title: known.title, status: known.status } }
+      : linkPreviewResult)
   }
   if (/\/api\/link-videos\/[^/]+\/retry$/.test(target)) {
     const id = decodeURIComponent(target.split('/').slice(-2)[0])
@@ -285,15 +298,31 @@ globalThis.fetch = async (url, options = {}) => {
     const body = JSON.parse(String(options.body || '{}'))
     linkBatchBodies.push(body)
     const urls = (body.items || []).map((item) => item.url)
-    if (urls.some((value) => value.includes('dupe')) && !body.items.every((item) => item.allow_duplicate)) {
-      return json({
-        ok: false,
-        results: urls.map((value) => ({
-          ok: false, duplicate: true, url: value, message: '已有相同链接，可确认后再次添加'
-        }))
-      }, false, 400)
-    }
+    // 模拟「预读时还没加、提交时库里已经有了」的并发重复：自动跳过，不再回 400 让人确认。
     const seed = linkBatchBodies.length
+    const duplicateUrls = urls.filter((value) => value.includes('dupe'))
+    if (duplicateUrls.length) {
+      const results = urls.map((value, index) => (value.includes('dupe')
+        ? {
+            ok: false, duplicate: true, skipped: true, url: value, title: '库里的同名视频',
+            existing: { id: 'existing-1', title: '库里的同名视频', status: 'done' },
+            message: '已在库中，已自动跳过'
+          }
+        : { ok: true, id: `lb${seed}-${index}`, title: `批量视频 ${seed}-${index + 1}`, url: value }))
+      const fresh = results.filter((row) => row.ok)
+      if (!fresh.length) {
+        return json({
+          ok: true,
+          results,
+          summary: { added: 0, skipped: duplicateUrls.length, failed: 0, queue_full: 0 }
+        })
+      }
+      return json({
+        ok: true,
+        results,
+        summary: { added: fresh.length, skipped: duplicateUrls.length, failed: 0, queue_full: 0 }
+      })
+    }
     // 队列满：只加第一条，其余回带 queue_full 的逐行结果。
     if (urls.some((value) => value.includes('queuefull'))) {
       return json({
@@ -402,6 +431,11 @@ globalThis.fetch = async (url, options = {}) => {
       }
     }
     return json({ detail: 'not mocked' }, false, 404)
+  }
+  if (String(options.method || 'GET').toUpperCase() === 'DELETE' && target.includes('/api/cards/doc/')) {
+    deleteCalls.push(target)
+    homePayload.documents = []
+    return json({ ok: true, removed: true })
   }
   if (String(options.method || 'GET').toUpperCase() === 'DELETE') {
     deleteCalls.push(target)
@@ -521,12 +555,9 @@ globalThis.fetch = async (url, options = {}) => {
   return json({ detail: 'not mocked' }, false, 404)
 }
 
+const harness = installModuleLoader({ react: React })
 vm.runInThisContext(fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8'))
-if (!globalThis.__entry) throw new Error('loader not called')
-const plugin = globalThis.__entry.factory((name) => {
-  if (name === 'react') return React
-  throw new Error('unexpected require ' + name)
-})
+const plugin = harness.entry.factory(harness.require)
 const slots = {}
 const agentCalls = []
 const agentDrafts = []
@@ -604,6 +635,93 @@ try {
     if (!text.includes(expected)) throw new Error('Home missing ' + expected)
   }
   if (text.includes('未整理')) throw new Error('Home still shows unreviewed')
+
+  // 剪贴板识别：复制直播链接后首页弹提示；点「转录」直接打开预检表单，URL 已填好。
+  const clipPill = renderer.root.findAll((node) => String(node.props?.className || '').includes('mc-clip-suggest'))[0]
+  if (!clipPill) throw new Error('Clipboard suggestion pill missing')
+  for (const expected of ['B站直播', '链接已复制，导入并转录？']) {
+    if (!text.includes(expected)) throw new Error('Clipboard suggestion missing ' + expected)
+  }
+  const clipGo = renderer.root.findAllByType('button')
+    .find((node) => String(node.props?.className || '').includes('mc-clip-suggest-go'))
+  if (!clipGo) throw new Error('Clipboard suggestion action missing')
+  await act(async () => { clipGo.props.onClick() })
+  await flush(250)
+  text = JSON.stringify(renderer.toJSON())
+  if (!text.includes('mc-new-modal')) throw new Error('Clipboard accept did not open capture dialog')
+  if (!text.includes('https://live.bilibili.com/21452505')) throw new Error('Clipboard URL not prefilled')
+  if (JSON.stringify(renderer.toJSON()).includes('mc-clip-suggest')) throw new Error('Clipboard suggestion should close after accept')
+  const closeClipDialog = renderer.root.findAllByType('button')
+    .find((node) => node.props['aria-label'] === '关闭' && String(node.props.className || '').includes('mc-icon-button'))
+  if (!closeClipDialog) throw new Error('Capture dialog close missing after clipboard accept')
+  await act(async () => { closeClipDialog.props.onClick() })
+  await flush(120)
+
+  // 多条视频链接：提示条改成「识别到 N 条视频链接」，点「批量导入」只填表、不自动预读。
+  clipboardReadText = [
+    'https://www.bilibili.com/video/BV1xx411c7mD?vd_source=abc',
+    'https://youtu.be/dQw4w9WgXcQ',
+    'https://v.douyin.com/iAbCdEf/'
+  ].join('\n')
+  await flush(2000)
+  // 提示条是异步（轮询）挂上的，直接读节点文案比快照 JSON 稳。
+  const batchPill = renderer.root.findAll((node) => String(node.props?.className || '') === 'mc-clip-suggest')[0]
+  if (!batchPill) throw new Error('Clipboard batch suggestion pill missing')
+  const batchPillText = textOf(batchPill.props.children)
+  for (const expected of ['识别到 3 条视频链接', 'B站 · YouTube · 抖音']) {
+    if (!batchPillText.includes(expected)) throw new Error('Clipboard batch suggestion missing ' + expected)
+  }
+  const previewsBeforeBatch = linkPreviewCalls.length
+  const batchGo = renderer.root.findAllByType('button')
+    .find((node) => String(node.props?.className || '').includes('mc-clip-suggest-go'))
+  if (!batchGo) throw new Error('Clipboard batch action missing')
+  await act(async () => { batchGo.props.onClick() })
+  await flush(300)
+  if (!renderer.root.findAll((node) => String(node.props?.className || '').includes('mc-new-modal')).length) {
+    throw new Error('Clipboard batch accept did not open capture dialog')
+  }
+  // 弹窗分段渲染，textOf 拿不全：直接读文本框的值与计数节点。
+  const clipTextarea = renderer.root.findAll((node) => String(node.props?.className || '').includes('mc-textarea'))[0]
+  if (!clipTextarea) throw new Error('Clipboard batch dialog opened without video form')
+  const expectedBatch = [
+    'https://www.bilibili.com/video/BV1xx411c7mD',
+    'https://youtu.be/dQw4w9WgXcQ',
+    'https://v.douyin.com/iAbCdEf/'
+  ].join('\n')
+  if (String(clipTextarea.props.value || '').trim() !== expectedBatch) {
+    throw new Error('Clipboard batch links not prefilled: ' + JSON.stringify(clipTextarea.props.value))
+  }
+  const clipMeta = renderer.root.findAll((node) => String(node.props?.className || '').includes('mc-foot-meta'))
+  if (clipMeta.some((node) => /\d+\s*\/\s*50/.test(textOf(node.props.children)))) {
+    throw new Error('Clipboard batch counter should be gone')
+  }
+  // 预读改成自动：填好 3 条链接后自己跑，不用点按钮。
+  await flush(900)
+  if (linkPreviewCalls.length !== previewsBeforeBatch + 3) {
+    throw new Error(`Clipboard batch auto-preview sent ${linkPreviewCalls.length - previewsBeforeBatch} requests, want 3`)
+  }
+  const clipButtons = renderer.root.findAllByType('button').map((node) => textOf(node.props.children))
+  for (const gone of ['增加链接', '预读全部', '预读']) {
+    if (clipButtons.includes(gone)) throw new Error('Clipboard batch dialog still has ' + gone + ' button')
+  }
+  const removeButtons = renderer.root.findAll((node) => String(node.props?.className || '').includes('mc-entry-remove'))
+  if (removeButtons.length !== 3) throw new Error('Clipboard batch remove buttons wrong: ' + removeButtons.length)
+  // 点「删除」= 从输入框里删掉那一行，卡片跟着消失
+  await act(async () => { removeButtons[0].props.onClick() })
+  await flush(150)
+  const clipAfterRemove = renderer.root.findAll((node) => String(node.props?.className || '').includes('mc-textarea'))[0]
+  if (String(clipAfterRemove.props.value || '').split('\n').filter(Boolean).length !== 2) {
+    throw new Error('Remove did not drop the line from textarea: ' + JSON.stringify(clipAfterRemove.props.value))
+  }
+  if (renderer.root.findAll((node) => String(node.props?.className || '').includes('mc-entry-remove')).length !== 2) {
+    throw new Error('Remove did not drop the card')
+  }
+  const closeBatchDialog = renderer.root.findAllByType('button')
+    .find((node) => node.props['aria-label'] === '关闭' && String(node.props.className || '').includes('mc-icon-button'))
+  if (!closeBatchDialog) throw new Error('Capture dialog close missing after clipboard batch accept')
+  await act(async () => { closeBatchDialog.props.onClick() })
+  await flush(120)
+  if (JSON.stringify(renderer.toJSON()).includes('mc-clip-suggest')) throw new Error('Clipboard batch suggestion should close after accept')
   // 顶栏搜索入口：Hero 不再承担搜索，搜索由顶栏按钮与 ⌘K 提供。
   const searchTrigger = renderer.root.findAll((node) => node.props?.className === 'mc-search-trigger')[0]
   if (!searchTrigger) throw new Error('Top bar search trigger missing')
@@ -851,11 +969,8 @@ try {
   const videoTextarea = renderer.root.findAllByType('textarea')[0]
   if (!videoTextarea) throw new Error('Video URL textarea missing')
   await act(async () => { videoTextarea.props.onChange({ target: { value: 'https://www.bilibili.com/video/BV1login' } }) })
-  await flush(80)
-  const previewButton = renderer.root.findAllByType('button').find((node) => textOf(node.props.children) === '预读')
-  if (!previewButton) throw new Error('Video preview action missing')
-  await act(async () => { previewButton.props.onClick() })
-  await flush(250)
+  // 不再点「预读」：填完链接 400ms 防抖后自己跑，失败卡片直接给出登录引导。
+  await flush(700)
   text = JSON.stringify(renderer.toJSON())
   for (const expected of ['需要登录后才能继续', '扫码登录 B站', '技术详情']) {
     if (!text.includes(expected)) throw new Error('Login notice missing ' + expected + ': ' + text.slice(0, 900))
@@ -1231,12 +1346,12 @@ try {
   await act(async () => { closePack.props.onClick() })
   await flush(60)
 
-  // 「标记」筛选下，包含便利签的卡包仍显示。
+  // 「便利签」筛选下，包含便利签的卡包仍显示。
   const chipRow = () => renderer.root.findAll((node) => node.props?.className === 'mc-home-chips')[0]
-  const markChip = chipRow().findAllByType('button').find((node) => textOf(node.props.children).startsWith('标记'))
-  await act(async () => { markChip.props.onClick() })
+  const noteChip = chipRow().findAllByType('button').find((node) => textOf(node.props.children).startsWith('便利签'))
+  await act(async () => { noteChip.props.onClick() })
   await flush(60)
-  if (!packNodes().length) throw new Error('Pack missing under mark filter')
+  if (!packNodes().length) throw new Error('Pack missing under note filter')
   const allChipAgain = chipRow().findAllByType('button').find((node) => textOf(node.props.children) === '全部')
   await act(async () => { allChip.props.onClick() })
   await flush(60)
@@ -1301,24 +1416,110 @@ try {
   if (!cardNodes().some((node) => keyOf(node) === 'session-s1')) throw new Error('Undo did not restore live card')
   if (!cardNodes().some((node) => keyOf(node) === 'image-img1')) throw new Error('Undo did not restore image card')
 
-  // 解散空包（内含便利签）：卡片回到墙面，记录不被删除。
-  const dissolveTarget = packNodes()[0]
-  const dissolveMenu = dissolveTarget.findAll((node) => typeof node.props?.onContextMenu === 'function')[0]
-  await act(async () => { dissolveMenu.props.onContextMenu(fakeEvent()) })
+  // ---- 卡包「全部删除」：右键菜单先确认再删，封面按钮走同一条路径 ----
+  const noteDeleteBaseline = hits('/sticky-notes/n1').length
+  const filledPack = packNodes()[0]
+  if (!filledPack || !packText(filledPack).includes('1 张')) throw new Error('Delete-all fixture pack missing')
+
+  // 浮层底部同样有入口：确认取消后浮层保留。
+  await act(async () => {
+    filledPack.findAll((node) => typeof node.props?.className === 'string' && node.props.className.includes('mc-pack-card'))[0].props.onClick()
+  })
+  await flush(80)
+  const packModalForAll = renderer.root.findAll((node) => typeof node.props?.className === 'string' && node.props.className.includes('mc-pack-modal'))[0]
+  if (!packModalForAll) throw new Error('Pack overlay did not open for delete-all')
+  const modalDeleteAll = packModalForAll.findAllByType('button').find((node) => textOf(node.props.children) === '全部删除')
+  if (!modalDeleteAll) throw new Error('Pack overlay delete-all action missing')
+  await act(async () => { modalDeleteAll.props.onClick({ preventDefault() {} }) })
   await flush(60)
-  const dissolveButton = renderer.root.findAllByType('button')
-    .find((node) => textOf(node.props.children).startsWith('解散卡包'))
-  if (!dissolveButton) throw new Error('Pack dissolve action missing')
-  await act(async () => { dissolveButton.props.onClick() })
+  if (!JSON.stringify(renderer.toJSON()).includes('全部删除「')) throw new Error('Pack overlay delete-all confirm missing')
+  await act(async () => { buttonLabelled('取消').props.onClick() })
+  await flush(60)
+  if (!renderer.root.findAll((node) => typeof node.props?.className === 'string' && node.props.className.includes('mc-pack-modal')).length) {
+    throw new Error('Cancelling overlay delete-all should keep the pack open')
+  }
+  await act(async () => {
+    renderer.root.findAllByType('button').find((node) => node.props['aria-label'] === '关闭卡包').props.onClick()
+  })
+  await flush(60)
+  const deleteAllMenu = filledPack.findAll((node) => typeof node.props?.onContextMenu === 'function')[0]
+  await act(async () => { deleteAllMenu.props.onContextMenu(fakeEvent()) })
+  await flush(60)
+  text = JSON.stringify(renderer.toJSON())
+  for (const expected of ['解散卡包', '全部删除', '连同卡片一起删']) {
+    if (!text.includes(expected)) throw new Error('Pack context menu missing ' + expected)
+  }
+  await act(async () => {
+    renderer.root.findAllByType('button').find((node) => textOf(node.props.children).startsWith('全部删除')).props.onClick()
+  })
+  await flush(60)
+  if (!JSON.stringify(renderer.toJSON()).includes('全部删除「')) throw new Error('Delete-all confirm missing from pack menu')
+  if (!JSON.stringify(renderer.toJSON()).includes('1 张便利签')) throw new Error('Delete-all confirm missing member summary')
+  if (hits('/sticky-notes/n1').length !== noteDeleteBaseline) throw new Error('Delete-all fired before confirmation')
+  await act(async () => { buttonLabelled('取消').props.onClick() })
+  await flush(60)
+  if (packState.length !== 1) throw new Error('Cancel delete-all removed the pack')
+
+  const deleteAllHover = packNodes()[0].findAllByType('button').find((node) => node.props['aria-label'] === '全部删除')
+  if (!deleteAllHover) throw new Error('Pack cover delete-all action missing')
+  await act(async () => { deleteAllHover.props.onClick({ stopPropagation() {} }) })
+  await flush(60)
+  if (!JSON.stringify(renderer.toJSON()).includes('全部删除「')) throw new Error('Delete-all confirm missing from cover action')
+  await act(async () => { buttonLabelled('全部删除').props.onClick() })
+  await flush(500)
+  if (hits('/sticky-notes/n1').length <= noteDeleteBaseline) throw new Error('Delete-all did not delete the note card')
+  if (packState.length) throw new Error('Delete-all did not delete the pack itself')
+  if (packNodes().length) throw new Error('Deleted pack stayed on the wall')
+
+  // 空卡包仍走「删除卡包」：不显示全部删除入口，删除后包消失。
+  await act(async () => { stageNode.props.onContextMenu(blankEvent) })
+  await flush(60)
+  await act(async () => {
+    renderer.root.findAllByType('button').find((node) => textOf(node.props.children).startsWith('新建卡包')).props.onClick()
+  })
+  await flush(140)
+  if (packState.length !== 1) throw new Error('Empty pack fixture was not created')
+  if (packNodes()[0].findAllByType('button').some((node) => node.props['aria-label'] === '全部删除')) {
+    throw new Error('Empty pack must not show delete-all (nothing to delete)')
+  }
+  await act(async () => {
+    packNodes()[0].findAll((node) => typeof node.props?.onContextMenu === 'function')[0].props.onContextMenu(fakeEvent())
+  })
+  await flush(60)
+  await act(async () => {
+    renderer.root.findAllByType('button').find((node) => textOf(node.props.children) === '删除卡包').props.onClick()
+  })
   await flush(150)
-  if (packNodes().length) throw new Error('Dissolve did not remove pack')
-  if (!cardNodes().some((node) => keyOf(node) === 'note-n1')) throw new Error('Dissolve did not return note card')
-  if (packState.length !== 0) throw new Error('Dissolve did not delete via API mock')
+  if (packState.length || packNodes().length) throw new Error('Empty pack delete did not remove the pack')
 
   const feedTab = renderer.root.findAllByType('button').find((node) => textOf(node.props.children) === '信息流')
   await act(async () => { feedTab.props.onClick() })
   await flush(80)
   if (!JSON.stringify(renderer.toJSON()).includes('会议纪要：物模型白皮书')) throw new Error('Feed wall missing Feishu document card')
+
+  // ---- 链接卡片：悬停删除、右键菜单能力与记录/批次对齐，确认后才发 DELETE ----
+  const docCard = () => renderer.root.findAll((node) => node.props?.className === 'mc-doc-wall-card')[0]
+  if (!docCard()) throw new Error('Link card missing before delete test')
+  if (!cardDeleteButton('删除链接卡片')) throw new Error('Link card hover delete action missing')
+  await act(async () => { docCard().props.onContextMenu(fakeEvent()) })
+  await flush(50)
+  text = JSON.stringify(renderer.toJSON())
+  for (const expected of ['基于此卡片提问', '图钉固定', '打开链接', '复制链接', '删除链接卡片']) {
+    if (!text.includes(expected)) throw new Error('Link card context menu missing ' + expected)
+  }
+  await act(async () => {
+    renderer.root.findAllByType('button').find((node) => textOf(node.props.children) === '删除链接卡片').props.onClick()
+  })
+  await flush(50)
+  if (!JSON.stringify(renderer.toJSON()).includes('删除「会议纪要：物模型白皮书」？')) {
+    throw new Error('Link card delete confirm missing')
+  }
+  if (hits('/api/cards/doc/').length) throw new Error('Link card delete fired before confirmation')
+  await act(async () => { buttonLabelled('删除卡片').props.onClick() })
+  await flush(250)
+  if (!hits('/api/cards/doc/doc-1').length) throw new Error('Link card delete request missing after confirm')
+  if (JSON.stringify(renderer.toJSON()).includes('会议纪要：物模型白皮书')) throw new Error('Link card stayed on the wall after delete')
+
   const feedMenuCard = renderer.root.findAll((node) => typeof node.props?.className === 'string' && node.props.className.includes('mc-home-card') && node.props?.onContextMenu)[0]
   if (!feedMenuCard) throw new Error('Feed card menu target missing')
   await act(async () => { feedMenuCard.props.onContextMenu(fakeEvent()) })
@@ -1374,7 +1575,7 @@ try {
   await act(async () => { switcher.props.onClick() })
   await flush(80)
 
-  const navLibrary = renderer.root.findAllByType('button').find((node) => textOf(node.props.children) === '资料库')
+  const navLibrary = renderer.root.findAllByType('button').find((node) => textOf(node.props.children) === '记录')
   if (!navLibrary) throw new Error('Library nav not found')
   await act(async () => { navLibrary.props.onClick() })
   await flush(120)
@@ -1426,12 +1627,19 @@ try {
   }
   await act(async () => { renderer.root.findAllByType('button').find((node) => node.props['aria-label'] === '关闭')?.props.onClick?.() })
 
-  const markRow = renderer.root.findAll((node) => node.props?.className === 'mc-mark-item' && node.props?.onContextMenu)[0]
+  // 打点已只保留历史数据：详情里只看得到标记行（点击跳转），没有编辑/删除入口。
+  const markTab = renderer.root.findAllByType('button')
+    .find((node) => node.props.role === 'tab' && textOf(node.props.children).startsWith('标记'))
+  if (!markTab) throw new Error('Marks inspector tab missing')
+  await act(async () => { markTab.props.onClick() })
+  await flush(60)
+  const markRow = renderer.root.findAll((node) => node.props?.className === 'mc-mark-item')[0]
   if (!markRow) throw new Error('Mark row not found')
-  await act(async () => { markRow.props.onContextMenu(fakeEvent()) })
+  if (markRow.props.onContextMenu) throw new Error('Marks should be read-only')
   text = JSON.stringify(renderer.toJSON())
-  for (const expected of ['编辑批注', '跳转']) {
-    if (!text.includes(expected)) throw new Error('Mark context menu missing ' + expected)
+  if (!text.includes('重点')) throw new Error('Existing mark note should stay visible')
+  for (const forbidden of ['编辑批注', '按 M 打点']) {
+    if (text.includes(forbidden)) throw new Error('Mark editing entry should be gone: ' + forbidden)
   }
 
   const shotsTab = renderer.root.findAllByType('button').find((node) => node.props.role === 'tab' && textOf(node.props.children).startsWith('截图'))
@@ -1625,7 +1833,7 @@ try {
   if (!textOf(heroRow().props.children).includes('发布会回放')) throw new Error('Hero active link did not prefer the recording')
   renderer.unmount()
 
-  // 批量入队后视频表单保持打开：接着贴下一批即可；全部重复时按行说明，并支持确认后仍然加入。
+  // 批量入队后视频表单保持打开：接着贴下一批即可；重复链接在预读/提交时都自动跳过。
   homePayload.batches = []
   await act(async () => {
     renderer = TestRenderer.create(React.createElement(slots.main.Component, { t }))
@@ -1675,21 +1883,23 @@ try {
   await flush(400)
   if (JSON.stringify(renderer.toJSON()).includes('关闭采集面板')) throw new Error('Video form did not close after 完成')
 
-  // 全部重复：不是只回一个 HTTP 400，而是列出每条原因并允许「仍然加入重复链接」。
+  // 全部重复：自动跳过，不再要求二次确认；重复行也从输入框里清掉，不占队列也不占批次号。
   await openVideoCapture()
   await fillVideoLinks('https://www.bilibili.com/video/BVdupe1\nhttps://www.bilibili.com/video/BVdupe2')
   await act(async () => { addQueueButton().props.onClick() })
   await flush(500)
   text = JSON.stringify(renderer.toJSON())
-  if (!text.includes('已有相同链接，可确认后再次添加')) throw new Error('Duplicate rows were not shown')
-  const forceButton = renderer.root.findAllByType('button').find((node) => textOf(node.props.children) === '仍然加入重复链接')
-  if (!forceButton) throw new Error('Force duplicate action missing')
-  await act(async () => { forceButton.props.onClick() })
-  await flush(500)
-  if (!linkBatchBodies.at(-1).items.every((item) => item.allow_duplicate)) throw new Error('Force duplicate request did not allow duplicates')
-  if (!JSON.stringify(renderer.toJSON()).includes('已加入 2 条')) throw new Error('Forced duplicate batch was not added')
-  const finishAgain = renderer.root.findAllByType('button').find((node) => textOf(node.props.children) === '完成')
-  await act(async () => { finishAgain.props.onClick() })
+  if (!text.includes('已自动跳过 2 条重复')) throw new Error('Duplicate skip summary missing')
+  if (text.includes('仍然加入重复链接')) throw new Error('Force duplicate entry should be gone')
+  if (linkBatchBodies.at(-1).items.some((item) => item.allow_duplicate)) {
+    throw new Error('Duplicate submit should not ask for allow_duplicate any more')
+  }
+  if (renderer.root.findAllByType('textarea').some((node) => node.props.value)) {
+    throw new Error('Auto-skipped duplicate links stayed in the box')
+  }
+  const closeDuplicateForm = renderer.root.findAllByType('button').find((node) => textOf(node.props.children) === '关闭')
+  if (!closeDuplicateForm) throw new Error('Close button missing after duplicate-only submit')
+  await act(async () => { closeDuplicateForm.props.onClick() })
   await flush(400)
 
   // 队列满：能加的照常进等待队列，剩下的按行说明并留在输入框里（不再整批退回 409）。
@@ -1742,6 +1952,45 @@ try {
   if (!textOf(batchModalAfter.props.children).includes('4 条')) throw new Error('Batch overlay count did not update after append')
   if (batchModalAfter.findAll((node) => node.props?.className === 'mc-batch-member').length !== 4) {
     throw new Error('Batch overlay member list did not include appended links')
+  }
+
+  // 继续追加时贴了批次里已有的链接：预读阶段就标成「已在库中」，只提交新链接，不阻塞整批。
+  await act(async () => {
+    renderer.root.findAllByType('button').find((node) => textOf(node.props.children) === '批量加入新链接').props.onClick()
+  })
+  await flush(120)
+  await act(async () => {
+    renderer.root.findAllByType('textarea')[0].props.onChange({
+      target: { value: 'https://www.bilibili.com/video/BV5batch\nhttps://www.bilibili.com/video/BV7batch' }
+    })
+  })
+  await flush(700)
+  text = JSON.stringify(renderer.toJSON())
+  if (!text.includes('已在库中 1 条，提交时会自动跳过')) throw new Error('Known duplicate was not marked before submit')
+  if (renderer.root.findAll((node) => node.props?.['data-skip'] === 'true').length !== 1) {
+    throw new Error('Known duplicate entry should render as auto-skipped')
+  }
+  const bodiesBeforeKnownDuplicate = linkBatchBodies.length
+  const appendOne = renderer.root.findAllByType('button').find((node) => textOf(node.props.children) === '加入本批次')
+  await act(async () => { appendOne.props.onClick() })
+  await flush(600)
+  if (linkBatchBodies.length !== bodiesBeforeKnownDuplicate + 1) {
+    throw new Error('Known duplicate blocked the whole append submit')
+  }
+  const submittedUrls = linkBatchBodies.at(-1).items.map((item) => item.url)
+  if (submittedUrls.length !== 1 || !submittedUrls[0].includes('BV7batch')) {
+    throw new Error('Known duplicate was submitted anyway: ' + submittedUrls.join(','))
+  }
+  text = JSON.stringify(renderer.toJSON())
+  if (!text.includes('已加入 1 条') || !text.includes('已自动跳过 1 条重复')) {
+    throw new Error('Mixed append summary should count added and auto-skipped links')
+  }
+  const finishKnownDuplicate = renderer.root.findAllByType('button').find((node) => textOf(node.props.children) === '完成')
+  await act(async () => { finishKnownDuplicate.props.onClick() })
+  await flush(500)
+  const batchModalKnown = renderer.root.findAll((node) => String(node.props?.className || '').includes('mc-batch-modal'))[0]
+  if (!batchModalKnown || !textOf(batchModalKnown.props.children).includes('5 条')) {
+    throw new Error('Batch overlay did not refresh after the partial append')
   }
   const closeBatch = () => renderer.root.findAllByType('button').find((node) => node.props['aria-label'] === '关闭批次')
   await act(async () => { closeBatch().props.onClick() })

@@ -177,6 +177,8 @@ function hasCompleteClientAssets(dir) {
     const client = fs.readFileSync(clientPath, 'utf8')
     return (!client.includes('/meetclip/app/client-hls.js') || exists(path.join(dir, 'client-hls.js')))
       && (!client.includes('/meetclip/app/client-qrcode.js') || exists(path.join(dir, 'client-qrcode.js')))
+      // 设置面板是按需 chunk：主入口里提到它就必须真的在盘上，否则点开设置会是空白。
+      && (!client.includes('./client.settings.js') || exists(path.join(dir, 'client.settings.js')))
   } catch {
     return false
   }

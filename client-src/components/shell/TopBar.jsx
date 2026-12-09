@@ -1,9 +1,10 @@
 import { MeetClipIcon, SearchIcon } from '../Icon.jsx'
+import { prefetchChunk } from '../../lib/chunks.js'
 import { LibrarySwitcher } from './LibrarySwitcher.jsx'
 
 const VIEWS = [
   { id: 'home', label: '首页' },
-  { id: 'library', label: '资料库' }
+  { id: 'library', label: '记录' }
 ]
 
 export function TopBar({
@@ -39,6 +40,8 @@ export function TopBar({
       {onSettings ? (
         <button type="button" className="mc-topbar-tool mc-topbar-tool-text" aria-label="设置"
           title={settingsDisabled ? '完成首次配置后可使用' : '会摘设置'}
+          // 设置面板在按需 chunk 里：指针一搭上按钮就开始取，点下去时正好在手。
+          onPointerEnter={() => prefetchChunk('settings')}
           disabled={settingsDisabled} onClick={onSettings}>设置</button>
       ) : null}
       <LibrarySwitcher

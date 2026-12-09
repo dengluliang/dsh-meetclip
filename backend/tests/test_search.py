@@ -23,7 +23,7 @@ class SearchTests(unittest.TestCase):
     def setUpClass(cls):
         cls.client=TestClient(main.app,base_url='http://127.0.0.1',headers={'X-MeetClip-Token':auth.API_TOKEN})
     def setUp(self):
-        for table in ['calendar_quotes','calendar_links','calendar_events','calendar_search_text','calendar_resources','calendars','calendar_accounts','transcripts','screenshots','marks','session_minutes','sessions']:
+        for table in ['calendar_quotes','calendar_links','calendar_events','calendar_search_text','calendar_resources','calendars','calendar_accounts','transcripts','screenshots','marks','session_minutes','sessions','doc_cards','sticky_notes','card_pack_members','card_packs']:
             db.execute(f'DELETE FROM {table}')
         db.execute("INSERT INTO calendar_accounts(id,url,username) VALUES('a','https://example.test','hidden')")
         db.execute("INSERT INTO calendars(id,account_id,url,title) VALUES('c','a','https://example.test/c','Work')")
@@ -45,7 +45,7 @@ class SearchTests(unittest.TestCase):
         db.execute("INSERT INTO screenshots(session_id,ts,path,ocr_text,created_at) VALUES('a',3,'a.png','机器人截图',0)")
         self.event('机器人日程')
         r=self.search('机器人');self.assertEqual(r['total'],4)
-        self.assertEqual(r['counts'],dict(live=1,meeting=1,link_video=1,calendar=1))
+        self.assertEqual(r['counts'],dict(live=1,meeting=1,link_video=1,doc=0,note=0,pack=0,calendar=1))
         self.assertEqual(r['results'][0]['kind'],'calendar')
         self.assertEqual(r['results'][1]['id'],'session:a')
         self.assertEqual(r['results'][2]['field'],'notes')
@@ -55,6 +55,26 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(self.search('机器人',type='meeting')['total'],1)
         self.assertEqual(self.search('自定义张三')['total'],3)
         self.assertEqual(self.search('source.example')['results'][0]['field'],'source')
+    def test_card_entities_are_searchable(self):
+        db.execute("INSERT INTO doc_cards(key,url,doc_type,token,title,file,signature,search,content,meta,created_at,updated_at) "
+                   "VALUES('d1','https://example.test/post','web','d1','产品白皮书','会摘卡片/产品白皮书.md','sig','','正文里提到星际航行',? ,10,20)",
+                   (json.dumps({'site':'example.test'}),))
+        db.execute("INSERT INTO sticky_notes(id,text,kind,created_at,updated_at) VALUES('n1','周五前把星际航行图补完','todo',30,30)")
+        db.execute("INSERT INTO card_packs(id,title,created_at,updated_at) VALUES('p1','星际航行资料',40,40)")
+        r = self.search('星际航行')
+        self.assertEqual(r['counts']['doc'], 1)
+        self.assertEqual(r['counts']['note'], 1)
+        self.assertEqual(r['counts']['pack'], 1)
+        kinds = {row['kind']: row for row in r['results']}
+        self.assertEqual(kinds['doc']['target']['doc_key'], 'd1')
+        self.assertEqual(kinds['doc']['target']['url'], 'https://example.test/post')
+        self.assertEqual(kinds['note']['target']['note_id'], 'n1')
+        self.assertEqual(kinds['note']['title'], '周五前把星际航行图补完')
+        self.assertEqual(kinds['pack']['target']['pack_id'], 'p1')
+        only = self.search('星际航行', type='pack')
+        self.assertEqual(only['total'], 1)
+        self.assertEqual(only['results'][0]['kind'], 'pack')
+
     def test_minutes_json_is_searchable_until_materialized(self):
         self.record('m','meeting','预算评审',created=5)
         db.execute("INSERT INTO session_minutes(session_id,data,covered,kind,lang,state,updated_at,version) "

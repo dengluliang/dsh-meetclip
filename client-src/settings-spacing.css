@@ -11,15 +11,15 @@
  * 不影响首页、资料库与弹窗里同名类（它们用 .mc-card-text 等更细的元素）。
  */
 
-.mc-settings-shell { gap: 18px; }
-.mc-settings-panel { gap: 22px; }
-.mc-settings-panel .mc-section { gap: 10px; }
+.mc-settings-shell { gap: var(--mc-sp-4); }
+.mc-settings-panel { gap: var(--mc-sp-5); }
+.mc-settings-panel .mc-section { gap: var(--mc-sp-3); }
 
 :is(.mc-settings-shell, .mc-settings-panel) .mc-card,
 .mc-lib-card {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--mc-sp-4);
 }
 
 /* 间距统一由卡片的 gap 负责，子块自己的 margin 全部归零。 */
@@ -37,7 +37,7 @@
 
 :is(.mc-settings-shell, .mc-settings-panel) .mc-card .mc-actions,
 .mc-lib-card .mc-actions {
-  gap: 8px;
+  gap: var(--mc-sp-2);
   margin-top: 0;
 }
 
@@ -49,23 +49,23 @@
 .mc-lib-card > .mc-foot-meta,
 .mc-lib-card > .mc-lib-foot,
 .mc-lib-card > .mc-lib-empty-text {
-  font-size: 12px;
+  font-size: var(--mc-fs-sm);
   line-height: 1.65;
   color: var(--dsw-alias-label-secondary);
 }
 
 /* 设置 → 资料空间：弹层里的块间距与设置页一致 */
-.mc-lib-panel { gap: 12px; }
-.mc-lib-modal > .mc-lib-panel { padding: 14px 16px 16px; }
+.mc-lib-panel { gap: var(--mc-sp-3); }
+.mc-lib-modal > .mc-lib-panel { padding: var(--mc-sp-4) var(--mc-sp-4) var(--mc-sp-4); }
 
 /* 行式信息后面接按钮时，行与行之间的分隔线已经提供视觉分组，
    这里让最后一行与按钮之间保持 14px（由卡片 gap 给），不再额外加 margin。 */
 :is(.mc-settings-shell, .mc-settings-panel) .mc-card > .mc-rows:last-child { margin-bottom: 0; }
 
 @media (max-width: 640px) {
-  .mc-settings-panel { gap: 18px; }
+  .mc-settings-panel { gap: var(--mc-sp-4); }
   :is(.mc-settings-shell, .mc-settings-panel) .mc-card,
-  .mc-lib-card { gap: 12px; }
+  .mc-lib-card { gap: var(--mc-sp-3); }
   :is(.mc-settings-shell, .mc-settings-panel) .mc-card .mc-actions,
-  .mc-lib-card .mc-actions { gap: 6px; }
+  .mc-lib-card .mc-actions { gap: var(--mc-sp-2); }
 }

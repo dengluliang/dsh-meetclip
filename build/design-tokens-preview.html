@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>会摘 · 设计尺度提案（现在 / 提案 对照）</title>
+<style>
+  :root {
+    --dsw-alias-bg-base: #f7f6f3;
+    --dsw-alias-bg-layer-1: #ffffff;
+    --dsw-alias-bg-layer-2: #ffffff;
+    --dsw-alias-label-primary: #1d1d1f;
+    --dsw-alias-label-secondary: #6b6b70;
+    --dsw-alias-label-tertiary: #929298;
+    --dsw-alias-label-caption: #b0b0b5;
+    --dsw-alias-label-primary-inverted: #ffffff;
+    --dsw-alias-border-l1: rgba(0, 0, 0, .07);
+    --dsw-alias-border-l2: rgba(0, 0, 0, .1);
+    --dsw-alias-interactive-bg-hover: rgba(0, 0, 0, .045);
+    --dsw-alias-button-primary-fill: #1d1d1f;
+    --dsw-alias-button-primary-hover: #333333;
+    --dsw-alias-state-error-primary: #d24b45;
+    --dsw-alias-brand-primary: #1d1d1f;
+    --mc-serif: "Songti SC", "Noto Serif SC", Georgia, serif;
+    --mc-line: rgba(0, 0, 0, .09);
+    --mc-shadow: 0 14px 38px -16px rgba(0, 0, 0, .32);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  .wrap { width: 1400px; padding: 22px 24px 26px; }
+  .head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 16px; }
+  .head h1 { font-family: var(--mc-serif); font-size: 20px; font-weight: 500; margin: 0; letter-spacing: .01em; }
+  .head p { margin: 0; font-size: 11.5px; color: var(--dsw-alias-label-tertiary); }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .pane { border: 0.5px solid var(--mc-line); border-radius: 16px; background: var(--dsw-alias-bg-layer-2); padding: 16px 18px 18px; }
+  .pane-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  .pane-head b { font-size: 13px; font-weight: 500; }
+  .pane-head span { font-size: 10.5px; color: var(--dsw-alias-label-tertiary); }
+  .tag { height: 20px; padding: 0 8px; border-radius: 999px; display: inline-flex; align-items: center;
+    font-size: 10.5px; border: 0.5px solid var(--mc-line); color: var(--dsw-alias-label-secondary); }
+  .tag.old { color: #b26a2a; border-color: rgba(178, 106, 42, .35); }
+  .tag.new { color: #2f7d55; border-color: rgba(47, 125, 85, .35); }
+
+  /* ---------- 卡片样本 ---------- */
+  .card { display: flex; gap: 12px; padding: 12px; border: 0.5px solid var(--mc-line); border-radius: 14px; background: var(--dsw-alias-bg-layer-1); }
+  .thumb { width: 96px; height: 54px; border-radius: 8px; background: #dcd9d2; flex: none; position: relative; overflow: hidden; }
+  .thumb::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(0,0,0,.16), transparent 60%); }
+  .card-main { min-width: 0; flex: 1; }
+  .card-title { font-size: 12.5px; font-weight: 600; line-height: 1.45; margin: 1px 0 0; }
+  .card-meta { font-size: 10.5px; color: var(--dsw-alias-label-tertiary); margin-top: 3px; }
+  .card-line { font-size: 11.5px; color: var(--dsw-alias-label-secondary); line-height: 1.62; margin-top: 7px; }
+  .card-foot { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
+  .card-foot .dot { width: 5px; height: 5px; border-radius: 50%; background: #9c9aa0; }
+  .card-foot time { font-size: 10.5px; color: var(--dsw-alias-label-caption); }
+  .card-foot .btn { margin-left: auto; height: 24px; padding: 0 10px; border-radius: 8px; border: 0.5px solid var(--mc-line);
+    background: transparent; font: inherit; font-size: 11px; color: var(--dsw-alias-state-error-primary); cursor: pointer; }
+
+  /* ---------- 底部工具条 ---------- */
+  .dock { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 18px; background: #efeee9;
+    border: 0.5px solid var(--mc-line); }
+  .seg { display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: rgba(0,0,0,.045); }
+  .seg button { height: 26px; padding: 0 9px; border: 0; border-radius: 9px; background: transparent;
+    font: inherit; font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+  .seg button[data-on] { background: #ffffff; color: var(--dsw-alias-label-primary); box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+  .sep { width: 0.5px; height: 14px; background: var(--mc-line); margin: 0 3px; }
+  .chips { display: flex; gap: 2px; align-items: center; }
+  .chips button { height: 26px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent;
+    font: inherit; font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+  .chips button[data-on] { background: rgba(0,0,0,.075); color: var(--dsw-alias-label-primary); }
+  .count { font-size: 10.5px; color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
+  .plus { width: 26px; height: 26px; border-radius: 50%; border: 0; background: var(--dsw-alias-button-primary-fill);
+    color: #fff; font-size: 15px; line-height: 1; flex: none; }
+
+  /* ---------- 设置表单行 ---------- */
+  .formrow { display: flex; align-items: center; gap: 16px; padding: 10px 12px; border: 0.5px solid var(--mc-line);
+    border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
+  .formrow label { width: 96px; flex: none; font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
+  .input { flex: 1; height: 28px; padding: 0 10px; border: 0.5px solid var(--mc-line); border-radius: 8px;
+    background: transparent; font: inherit; font-size: 11.5px; color: var(--dsw-alias-label-primary); display: flex; align-items: center; }
+  .hint { font-size: 10.5px; color: var(--dsw-alias-label-tertiary); line-height: 1.6; margin: 8px 0 0; }
+
+  /* ---------- 提案侧：4 档字号 + 8pt 间距 ---------- */
+  .next .card-title { font-size: 14px; line-height: 1.4; }
+  .next .card-meta { font-size: 12px; margin-top: 4px; }
+  .next .card-line { font-size: 12px; line-height: 1.65; }
+  .next .card-foot time { font-size: 12px; }
+  .next .card-foot .btn { height: 28px; font-size: 12px; padding: 0 12px; }
+  .next .seg button, .next .chips button { font-size: 12px; height: 28px; }
+  .next .count { font-size: 12px; }
+  .next .formrow label, .next .input { font-size: 12px; }
+  .next .input { height: 32px; }
+  .next .hint { font-size: 12px; }
+  .next .card { padding: 16px; gap: 16px; }
+  .next .thumb { width: 108px; height: 60px; }
+
+  /* ---------- 底部规格区 ---------- */
+  .spec { margin-top: 20px; display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 20px; }
+  .spec-card { border: 0.5px solid var(--mc-line); border-radius: 16px; background: var(--dsw-alias-bg-layer-2); padding: 14px 16px; }
+  .spec-card h2 { font-size: 13px; font-weight: 500; margin: 0 0 10px; }
+  .ladder { display: flex; flex-direction: column; gap: 6px; }
+  .ladder div { display: flex; align-items: baseline; gap: 10px; }
+  .ladder b { font-weight: 400; color: var(--dsw-alias-label-primary); }
+  .ladder span { font-size: 10.5px; color: var(--dsw-alias-label-tertiary); }
+  .spaces { display: flex; flex-direction: column; gap: 7px; }
+  .spaces div { display: flex; align-items: center; gap: 8px; font-size: 10.5px; color: var(--dsw-alias-label-tertiary); }
+  .spaces i { display: block; height: 6px; border-radius: 3px; background: #dedbd4; }
+  .layers { display: flex; flex-direction: column-reverse; gap: 4px; }
+  .layers div { display: flex; align-items: center; justify-content: space-between; height: 22px; padding: 0 8px;
+    border-radius: 6px; font-size: 10.5px; color: var(--dsw-alias-label-secondary); background: rgba(0,0,0,.035); }
+  .layers b { font-weight: 500; font-size: 10.5px; color: var(--dsw-alias-label-primary); }
+  .flow { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 10.5px; color: var(--dsw-alias-label-tertiary); }
+  .flow u { text-decoration: none; padding: 3px 7px; border-radius: 6px; background: rgba(0,0,0,.04); color: var(--dsw-alias-label-secondary); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <h1>会摘 · 排版尺度提案</h1>
+    <p>左边是现在，右边是提案。数据、结构、配色都不变，只动字号、间距与层级。</p>
+  </div>
+
+  <div class="cols">
+    <!-- ================= 现在 ================= -->
+    <section class="pane now">
+      <div class="pane-head"><b>现在</b><span>29 个字号取值（384 处 ≤12.5px）· 682 处手写间距</span></div>
+
+      <div class="card">
+        <div class="thumb"></div>
+        <div class="card-main">
+          <div class="card-title">GPT‑5 发布会：从“能用”到“好用”的这一年</div>
+          <div class="card-meta">B站 · 极客湾 · 42 分钟</div>
+          <div class="card-line">相比上一代，最大的变化不在参数，而在长任务的稳定性。我们把整场发布会拆成 18 个关键节点逐一核对了时间轴。</div>
+          <div class="card-foot"><i class="dot"></i><time>昨天 21:40</time><button class="btn">删除</button></div>
+        </div>
+      </div>
+
+      <div class="dock" style="margin-top:14px">
+        <div class="seg"><button data-on>信息流</button><button>散落</button></div>
+        <span class="sep"></span>
+        <div class="chips"><button data-on>全部</button><button>视频 41</button><button>会议 13</button><button>链接 5</button><button>标记 0</button></div>
+        <span class="count">28 条</span>
+        <button class="plus">＋</button>
+      </div>
+
+      <div class="formrow" style="margin-top:14px">
+        <label>默认语种</label>
+        <div class="input">中文（自动识别时优先中文）</div>
+      </div>
+      <p class="hint">链接视频、批量导入和直播没有单独语种；会议与「转写选项」里仍可单条修改。</p>
+    </section>
+
+    <!-- ================= 提案 ================= -->
+    <section class="pane next">
+      <div class="pane-head"><b>提案</b><span class="tag new">7 个字号 token · 8pt 间距 · 正文 ≥12px</span></div>
+
+      <div class="card">
+        <div class="thumb"></div>
+        <div class="card-main">
+          <div class="card-title">GPT‑5 发布会：从“能用”到“好用”的这一年</div>
+          <div class="card-meta">B站 · 极客湾 · 42 分钟</div>
+          <div class="card-line">相比上一代，最大的变化不在参数，而在长任务的稳定性。我们把整场发布会拆成 18 个关键节点逐一核对了时间轴。</div>
+          <div class="card-foot"><i class="dot"></i><time>昨天 21:40</time><button class="btn">删除</button></div>
+        </div>
+      </div>
+
+      <div class="dock" style="margin-top:16px">
+        <div class="seg"><button data-on>信息流</button><button>散落</button></div>
+        <span class="sep"></span>
+        <div class="chips"><button data-on>全部</button><button>视频 41</button><button>会议 13</button><button>链接 5</button><button>标记 0</button></div>
+        <span class="count">28 条</span>
+        <button class="plus">＋</button>
+      </div>
+
+      <div class="formrow" style="margin-top:16px">
+        <label>默认语种</label>
+        <div class="input">中文（自动识别时优先中文）</div>
+      </div>
+      <p class="hint">链接视频、批量导入和直播没有单独语种；会议与「转写选项」里仍可单条修改。</p>
+
+      <p style="margin:14px 0 0; font-size:12px; color:var(--dsw-alias-label-secondary); line-height:1.7">
+        <b style="font-weight:500">同屏可读字数</b>：卡片主标题从 12.5→14px，正文 11.5→12px，meta 10.5→12px。
+        卡片内边距 12→16px，跟 dock 的高度从 46→52px 一并抬起，点按目标更稳。
+      </p>
+    </section>
+  </div>
+
+  <!-- ================= 规格 ================= -->
+  <div class="spec">
+    <div class="spec-card">
+      <h2>字号：29 个取值 → 7 个 token</h2>
+      <div class="ladder">
+        <div><b style="font-size:24px">页面标题 / 24</b><span>设置页头、弹层标题（原 20 21 22 24 26 27）</span></div>
+        <div><b style="font-size:18px">标题 / 18</b><span>区块标题（原 16 17 17.5 18 19）</span></div>
+        <div><b style="font-size:14px">小标题 / 14</b><span>卡片标题、分组标题（原 12.5 13 13.5 14 14.5 15）</span></div>
+        <div><b style="font-size:12px">正文 / 12</b><span>说明、按钮、表单、meta（原 10.5 11 11.5 12）</span></div>
+        <div><b style="font-size:11px">标注 / 11</b><span>时间戳、计数等弱信息（原 9 9.5 10）</span></div>
+      </div>
+      <p class="hint" style="margin-top:10px">装饰性大数字（34 / 44 / 58 / 74）保留为 display 例外，不参与归并。</p>
+    </div>
+
+    <div class="spec-card">
+      <h2>间距：4 / 8pt 两档</h2>
+      <div class="spaces">
+        <div><i style="width:4px"></i>4px 图标与文字</div>
+        <div><i style="width:8px"></i>8px 同组控件</div>
+        <div><i style="width:16px"></i>16px 卡片内边距</div>
+        <div><i style="width:24px"></i>24px 分组之间</div>
+        <div><i style="width:40px"></i>40px 区块之间</div>
+      </div>
+      <p class="hint" style="margin-top:10px">现有 682 处手写值按就近归并，允许 2px 以内的视觉差。</p>
+    </div>
+
+    <div class="spec-card">
+      <h2>层级：30 个 z-index → 6 层</h2>
+      <div class="layers">
+        <div><span>critical 70 · 打断式确认</span><b>70</b></div>
+        <div><span>modal 60 · 弹层</span><b>60</b></div>
+        <div><span>popover 50 · 菜单/浮层</span><b>50</b></div>
+        <div><span>toast 40 · 撤销条与提示条</span><b>40</b></div>
+        <div><span>dock 30 · 顶栏与底部工具条</span><b>30</b></div>
+        <div><span>base 0 · 内容</span><b>0</b></div>
+      </div>
+      <p class="hint" style="margin-top:10px">撤销条与剪贴板提示条同层，靠纵向堆叠避让（昨天那个遮挡 bug 的根治办法）。</p>
+    </div>
+  </div>
+</div>
+</body>
+</html>

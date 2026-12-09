@@ -64,7 +64,7 @@ function FallbackCard({ member, t, onOpen }) {
 
 export function PackOverlay({
   pack, t, busy = false, renameFocus = false, memberEntries = null, renderEntry, menuOpen = false,
-  onClose, onOpenMember, onRemoveMember, onDissolve, onRename, onReorder, onAskMember, onOpenMenu
+  onClose, onOpenMember, onRemoveMember, onDissolve, onDeleteAll, onRename, onReorder, onAskMember, onOpenMenu
 }) {
   const inputRef = React.useRef(null)
   const cancelRef = React.useRef(false)
@@ -464,10 +464,15 @@ export function PackOverlay({
         )}
 
         <div className="mc-modal-actions mc-pack-modal-actions">
+          {count ? (
+            <button type="button" className="mc-button" data-variant="danger" disabled={busy || savingOrder}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => runAfterTitleSave(event, () => onDeleteAll?.(pack))}>全部删除</button>
+          ) : null}
           <button type="button" className="mc-button" data-variant="danger" disabled={busy || savingOrder}
             onMouseDown={(event) => event.preventDefault()}
             onClick={(event) => runAfterTitleSave(event, () => onDissolve?.(pack))}>{count ? '解散卡包' : '删除卡包'}</button>
-          <span className="mc-pack-modal-hint">{count ? '按住任意卡片拖动调整顺序；解散只把卡片放回墙面，不会删除记录' : ''}</span>
+          <span className="mc-pack-modal-hint">{count ? '解散只把卡片放回墙面；全部删除会连同记录一起删' : ''}</span>
           <button type="button" className="mc-button" data-variant="primary" onClick={onClose}>关闭</button>
         </div>
       </div>

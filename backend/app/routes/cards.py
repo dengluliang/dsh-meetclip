@@ -48,3 +48,14 @@ def upsert_doc_card(req: DocCardReq):
         return {"ok": True, **result}
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@router.delete("/api/cards/doc/{key}")
+def delete_doc_card(key: str):
+    """删除一张链接卡片：数据库记录、卡片快照与 @ 菜单一起消失。"""
+    try:
+        result = cards.delete_doc_card(key)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    cards.sync_cards_later()
+    return {"ok": True, **result}

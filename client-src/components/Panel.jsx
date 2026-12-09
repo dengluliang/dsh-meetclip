@@ -1,17 +1,17 @@
-import { activateLibrary, openFullDiskAccess, status } from '../lib/api.js'
+import { activateLibrary, openExternal, openFullDiskAccess, status } from '../lib/api.js'
 import {
   beginEngineRestart, endEngineRestart, getLibraryHint, getStatusSignal,
   subscribeLibraryHint, subscribeStatusSignal
 } from '../lib/status-bus.js'
 import { busyWorkText } from '../lib/libraries.js'
+import { clearFocus, focusRecord } from '../lib/records-bus.js'
 import { LibraryPanel } from './libraries/LibraryPanel.jsx'
 import { RecordsBrowser } from './RecordsBrowser.jsx'
 import { NewCaptureDialog } from './NewCaptureDialog.jsx'
 import { GlobalSearchDialog } from './GlobalSearchDialog.jsx'
 import { TopBar } from './shell/TopBar.jsx'
 import { HomePage } from './home/HomePage.jsx'
-import { SetupWizard } from './SetupWizard.jsx'
-import { SettingsDialog } from './SettingsDialog.jsx'
+import { Deferred } from './Deferred.jsx'
 import { HelpDialog } from './HelpDialog.jsx'
 import { closeSettings, getSettingsRequest, subscribeSettings } from '../lib/settings-bus.js'
 
@@ -23,13 +23,14 @@ export function Panel({ t }) {
   const [view, setView] = React.useState('home')
   const [newOpen, setNewOpen] = React.useState(false)
   const [newInitialUrl, setNewInitialUrl] = React.useState('')
+  const [newInitialUrls, setNewInitialUrls] = React.useState(null)
   const [newInitialKind, setNewInitialKind] = React.useState('')
   const [batchFocus, setBatchFocus] = React.useState(null)
   const [packFocus, setPackFocus] = React.useState(null)
+  const [noteFocus, setNoteFocus] = React.useState(null)
   const [homeRevision, setHomeRevision] = React.useState(0)
   const [searchOpen, setSearchOpen] = React.useState(false)
   const [searchQuery, setSearchQuery] = React.useState('')
-  const [focus, setFocus] = React.useState(null)
   const [notice, setNotice] = React.useState('')
   const [setupMode, setSetupMode] = React.useState(false)
   const [forceSetup, setForceSetup] = React.useState(false)
@@ -110,7 +111,7 @@ export function Panel({ t }) {
       const result = await activateLibrary({ id: entry.id, interrupt })
       setLibraryTarget(null)
       setLibraryWork([])
-      setFocus(null)
+      clearFocus()
       setBatchFocus(null)
       setRevision((value) => value + 1)
       setHomeRevision((value) => value + 1)
@@ -141,7 +142,11 @@ export function Panel({ t }) {
       if (modifier && (event.key.toLowerCase() === 'k' || (event.shiftKey && event.key.toLowerCase() === 'f'))) {
         const root = document.querySelector('.mc-root')
         const active = document.activeElement
-        if (root && active && root.contains(active)) {
+        // 页面没焦点或焦点在会摘面板里时接管；焦点在输入框/别的面板时让给它们。
+        const idle = !active || active === document.body || active === document.documentElement
+        const inside = root && active && root.contains(active)
+        const typing = active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName || '')
+        if ((idle || inside) && !(inside && typing)) {
           event.preventDefault()
           setSearchQuery('')
           setSearchOpen(true)
@@ -157,26 +162,44 @@ export function Panel({ t }) {
     ['stopped', 'error'].includes(data.backend?.state)
   )
 
-  // 打开记录的落点统一是资料库：设置一次性 focus（选中 + 可选时间点），
-  // 由 RecordsBrowser 消费后清空，避免旧时间点被带到之后选中的其它记录上。
-  const focusSeq = React.useRef(0)
-  const consumeFocus = React.useCallback(() => setFocus(null), [])
+  // 打开记录的落点统一是资料库：把「要看哪条、从哪个时间点看」交给 records-bus，
+  // 资料库挂载后自己取走（不再靠 prop 在「还没挂载」的时候传递）。
   const openRecord = React.useCallback((record, time) => {
     const id = record && typeof record === 'object' ? record.id : record
     if (!id) return
-    focusSeq.current += 1
     setView('library')
-    setFocus({
+    focusRecord({
       id,
       title: (record && typeof record === 'object' && record.title) || '',
       kind: (record && typeof record === 'object' && record.kind) || '',
-      time: typeof time === 'number' ? time : null,
-      nonce: focusSeq.current
+      time: typeof time === 'number' ? time : null
     })
   }, [])
 
   function openSearchResult(result) {
     const target = result?.target || {}
+    const kind = result?.kind || ''
+    // 卡片类结果没有 session_id：链接直接打开原网页，卡包/便利签回首页定位。
+    if (kind === 'doc' && target.url) {
+      setSearchOpen(false)
+      setSearchQuery('')
+      openExternal('url', target.url).catch((failure) => setNotice(failure?.message || '无法打开链接'))
+      return
+    }
+    if (kind === 'pack' && target.pack_id) {
+      setSearchOpen(false)
+      setSearchQuery('')
+      setView('home')
+      setPackFocus({ id: target.pack_id, nonce: Date.now() })
+      return
+    }
+    if (kind === 'note' && target.note_id) {
+      setSearchOpen(false)
+      setSearchQuery('')
+      setView('home')
+      setNoteFocus({ id: target.note_id, nonce: Date.now() })
+      return
+    }
     if (!target.session_id) {
       setNotice('无法定位该结果。')
       return
@@ -205,9 +228,9 @@ export function Panel({ t }) {
       setView('home')
       setBatchFocus({ id: payload.batch.id, nonce: Date.now() })
       const summary = payload.summary || {}
-      if (summary.added || summary.duplicates || summary.failed) {
+      if (summary.added || summary.skipped || summary.failed) {
         const parts = [`已加入 ${summary.added || 0} 条`]
-        if (summary.duplicates) parts.push(`${summary.duplicates} 条重复`)
+        if (summary.skipped) parts.push(`自动跳过 ${summary.skipped} 条重复`)
         if (summary.failed) parts.push(`${summary.failed} 条失败`)
         setNotice(parts.join('，'))
       }
@@ -234,8 +257,8 @@ export function Panel({ t }) {
     const id = payload && typeof payload === 'object' ? payload.id : payload
     if (!id) return
     const summary = payload && typeof payload === 'object' ? payload.summary : null
-    if (summary?.duplicates || summary?.failed) {
-      setNotice([summary.duplicates ? `${summary.duplicates} 条重复` : '',
+    if (summary?.skipped || summary?.failed) {
+      setNotice([summary.skipped ? `自动跳过 ${summary.skipped} 条重复` : '',
         summary.failed ? `${summary.failed} 条失败` : ''].filter(Boolean).join('，'))
     }
     openRecord({ id, title: '正在处理…' })
@@ -247,7 +270,7 @@ export function Panel({ t }) {
       <TopBar
         t={t}
         view={view}
-        onView={(next) => { setView(next); setFocus(null); setBatchFocus(null) }}
+        onView={(next) => { setView(next); clearFocus(); setBatchFocus(null) }}
         libraries={libraries}
         activeLibrary={activeLibrary}
         libraryBusy={libraryBusy}
@@ -304,20 +327,30 @@ export function Panel({ t }) {
       ) : null}
 
       {!error && (setupBlocked || forceSetup) ? (
-        <SetupWizard
-          t={t}
-          status={data}
-          onComplete={(payload = {}) => {
-            setSetupMode(false)
-            setForceSetup(false)
-            setRevision((value) => value + 1)
-            setHomeRevision((value) => value + 1)
-            setView('home')
-            load(false)
-            if (payload?.start) {
-              setNewInitialUrl('')
-              setNewInitialKind(payload.start)
-              setNewOpen(true)
+        <Deferred
+          chunk="settings"
+          view="SetupWizard"
+          loading={(
+            <div className="mc-setup-loading">
+              <span className="mc-setup-spinner" />
+              <span>正在加载首次配置…</span>
+            </div>
+          )}
+          props={{
+            t,
+            status: data,
+            onComplete: (payload = {}) => {
+              setSetupMode(false)
+              setForceSetup(false)
+              setRevision((value) => value + 1)
+              setHomeRevision((value) => value + 1)
+              setView('home')
+              load(false)
+              if (payload?.start) {
+                setNewInitialUrl('')
+                setNewInitialKind(payload.start)
+                setNewOpen(true)
+              }
             }
           }}
         />
@@ -328,8 +361,9 @@ export function Panel({ t }) {
           t={t}
           revision={homeRevision}
           onOpenRecord={openRecord}
-          onNewCapture={({ url = '', kind = '' } = {}) => {
+          onNewCapture={({ url = '', urls = null, kind = '' } = {}) => {
             setNewInitialUrl(url)
+            setNewInitialUrls(Array.isArray(urls) && urls.length ? urls : null)
             setNewInitialKind(kind)
             setNewOpen(true)
           }}
@@ -339,6 +373,8 @@ export function Panel({ t }) {
           onBatchFocusHandled={() => setBatchFocus(null)}
           packFocus={packFocus}
           onPackFocusHandled={() => setPackFocus(null)}
+          noteFocus={noteFocus}
+          onNoteFocusHandled={() => setNoteFocus(null)}
           library={activeLibrary}
           dataDir={data?.locations?.dataDirCanonical || data?.locations?.dataDir || data?.library?.dataDir || ''}
         />
@@ -348,8 +384,6 @@ export function Panel({ t }) {
         <RecordsBrowser
           t={t}
           statusData={data}
-          focus={focus}
-          onFocusConsumed={consumeFocus}
           onStatusRefresh={() => setRevision((value) => value + 1)}
         />
       ) : null}
@@ -401,15 +435,34 @@ export function Panel({ t }) {
       {notice ? <div className="mc-banner">{notice}</div> : null}
 
       {settingsRequest && !setupBlocked && !forceSetup ? (
-        <SettingsDialog
-          t={t}
-          request={settingsRequest}
-          onClose={() => { closeSettings(); setSettingsRequest(null) }}
-          onRestartSetup={() => {
-            closeSettings()
-            setSettingsRequest(null)
-            setForceSetup(true)
+        <Deferred
+          chunk="settings"
+          view="SettingsDialog"
+          props={{
+            t,
+            request: settingsRequest,
+            onClose: () => { closeSettings(); setSettingsRequest(null) },
+            onRestartSetup: () => {
+              closeSettings()
+              setSettingsRequest(null)
+              setForceSetup(true)
+            }
           }}
+          // 占位保持弹层的骨架，不然打开设置的瞬间会闪一下「没有框」的白页。
+          loading={(
+            <div className="mc-modal-layer mc-settings-layer" role="dialog" aria-modal="true" aria-label="会摘设置">
+              <div className="mc-modal mc-settings-dialog">
+                <div className="mc-settings-dialog-head">
+                  <span className="mc-settings-dialog-title">会摘设置</span>
+                  <button type="button" className="mc-icon-button" aria-label="关闭设置"
+                    onClick={() => { closeSettings(); setSettingsRequest(null) }}>×</button>
+                </div>
+                <div className="mc-settings-dialog-body">
+                  <div className="mc-deferred-note">正在加载设置…</div>
+                </div>
+              </div>
+            </div>
+          )}
         />
       ) : null}
 
@@ -440,8 +493,9 @@ export function Panel({ t }) {
           t={t}
           statusData={data}
           initialUrl={newInitialUrl}
+          initialUrls={newInitialUrls}
           initialKind={newInitialKind}
-          onClose={() => { setNewOpen(false); setNewInitialUrl(''); setNewInitialKind('') }}
+          onClose={() => { setNewOpen(false); setNewInitialUrl(''); setNewInitialUrls(null); setNewInitialKind('') }}
           onSubmitted={() => {
             // 批量表单会保持打开继续加下一批；先刷新墙上的批次卡，完成后只差定位。
             setHomeRevision((value) => value + 1)
@@ -450,6 +504,7 @@ export function Panel({ t }) {
           onCreated={(payload) => {
             setNewOpen(false)
             setNewInitialUrl('')
+            setNewInitialUrls(null)
             setNewInitialKind('')
             handleCaptureCreated(payload)
           }}

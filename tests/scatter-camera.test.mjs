@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   centerOn,
   clampZoom,
+  fitToBounds,
   frameHome,
   nudgeIntoView,
   screenRectOf,
@@ -54,4 +55,22 @@ test('centerOn 把卡片中心对到视口中心', () => {
   const next = centerOn({ x: 0, y: 0, s: 0.8 }, { x: 320, y: -160, w: 200, h: 180 }, 1200, 800)
   assert.ok(Math.abs(next.x - (600 - 320 * 0.8)) < 1e-9)
   assert.ok(Math.abs(next.y - (400 + 160 * 0.8)) < 1e-9)
+})
+
+test('fitToBounds 把整面墙放进视口并居中', () => {
+  const bounds = { left: -600, right: 600, top: -400, bottom: 400 }
+  const cam = fitToBounds(bounds, 1600, 1000)
+  assert.equal(cam.s, 1, '小墙面不放大')
+  assert.equal(cam.x, 800)
+  assert.equal(cam.y, 500)
+
+  const big = fitToBounds({ left: -2000, right: 2000, top: -1500, bottom: 1500 }, 1440, 900)
+  assert.equal(big.s, 0.55, '缩放下限保证文字可读')
+  assert.equal(big.x, 720)
+  assert.equal(big.y, 450)
+})
+
+test('fitToBounds 对空参数返回 null', () => {
+  assert.equal(fitToBounds(null, 1440, 900), null)
+  assert.equal(fitToBounds({ left: 0, right: 0, top: 0, bottom: 0 }, 0, 900), null)
 })

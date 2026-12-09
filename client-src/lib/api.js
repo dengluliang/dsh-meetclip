@@ -505,6 +505,12 @@ export function deletePack(id) {
   return api(`/packs/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
+/** 删除一张链接卡片（飞书文档/公众号/网页）；id 可带 `doc:` 前缀。 */
+export function deleteDocCard(id) {
+  const key = String(id || '').replace(/^doc:/, '')
+  return api(`/cards/doc/${encodeURIComponent(key)}`, { method: 'DELETE' })
+}
+
 export function testMimoKey(apiKey, { baseUrl, model } = {}) {
   return app('/asr/test', {
     method: 'POST',

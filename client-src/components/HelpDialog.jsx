@@ -36,7 +36,7 @@ export function HelpDialog({ onClose, onStart }) {
                 </button>
               ))}
             </div>
-            <p>一般从左侧「＋」开始；首页对话框用来问 Agent，贴链接也会交给 Agent 处理。</p>
+            <p>一般从左侧「＋」开始；复制了链接时，首页也会主动提示识别到的链接，确认即可预读。首页对话框用来问 Agent，贴链接也会交给 Agent 处理。</p>
           </section>
           <section>
             <h4>账号什么时候需要</h4>

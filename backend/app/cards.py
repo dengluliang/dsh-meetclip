@@ -980,6 +980,37 @@ def upsert_doc_card(url, title="", content="", document_id="", revision="", meta
         }
 
 
+def delete_doc_card(key):
+    """删除一张链接卡片及其 Markdown 快照。
+
+    卡片文件优先保留给同名记录卡片：链接卡片与记录卡片共用 `会摘卡片/`，
+    `upsert_doc_card` 会避开记录正在使用的文件名；这里再守一道，避免历史数据
+    或手工改名后把别人的卡片文件删掉。
+    """
+    key = str(key or "").strip()
+    row = db.get_doc_card(key) if key else None
+    if not row:
+        raise LookupError("链接卡片不存在")
+    db.delete_doc_card(key)
+    file = Path(str(row.get("file") or "")).name
+    keep = {
+        Path(str(export.get("file") or "")).name.casefold()
+        for export in db.list_card_exports() if export.get("file")
+    }
+    removed = False
+    if file and file.casefold() not in keep:
+        removed = (DATA_DIR / CARD_DIR_NAME / file).is_file()
+        _remove_card_file(file)
+    # 下一次 list_cards / @ 菜单立即按数据库重建，不能复用删卡前的缓存。
+    _LAST.update({"at": 0.0, "result": None})
+    return {
+        "key": key,
+        "title": _clean(row.get("title")),
+        "file": file,
+        "removed": removed,
+    }
+
+
 def _doc_signature(url, doc_type, token, document_id, title, file, content, revision, meta=None) -> str:
     fields = [DOC_GENERATOR, url, doc_type, token, document_id, title, file, content, revision,
               _doc_meta(meta)]

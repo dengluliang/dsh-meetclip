@@ -76,8 +76,8 @@ function previewMeta(preview, t) {
  * 「＋ → 链接卡片」表单：粘贴任意链接（公众号文章、普通网页、飞书文档），
  * 先预读标题/站点/摘要，确认后由 Host 读正文并写会摘卡片；读不到正文时仍可仅登记链接。
  */
-export function LinkCardForm({ t, onClose, onCreated }) {
-  const [url, setUrl] = React.useState('')
+export function LinkCardForm({ t, onClose, onCreated, initialUrl = '' }) {
+  const [url, setUrl] = React.useState(initialUrl)
   const [title, setTitle] = React.useState('')
   const [busy, setBusy] = React.useState('')
   const [error, setError] = React.useState('')

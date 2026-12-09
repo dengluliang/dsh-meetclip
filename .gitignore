@@ -24,6 +24,7 @@ data/
 
 # Generated preview bundles and screenshots (npm run clean 可一次性清掉)
 build/*-preview.js
+build/real-e2e.js
 build/*.png
 build/**/*.png
 build/journey-shots/

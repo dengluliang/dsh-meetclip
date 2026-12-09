@@ -6,11 +6,53 @@ import { looksLikeImageFile } from '../../lib/paste.js'
 import { NoteEditor } from './NoteEditor.jsx'
 import { buildLayout, entryKey, nudgeOutOf, SCATTER_GAP } from './scatter-layout.js'
 import { hitTestPackTarget, PACK_ARM_DELAY_MS } from './pack-model.js'
-import { centerOn, frameHome, nudgeIntoView, screenRectOf, screenToWorld } from './scatter-camera.js'
+import { centerOn, fitToBounds, frameHome, nudgeIntoView, screenRectOf, screenToWorld } from './scatter-camera.js'
 import { reducedMotion, stageSize, stageRect as readStageRect, useScatterCamera } from './useScatterCamera.js'
 
 const LAYOUT_KEY = 'meetclip.scatter.layout.v2'
+const CAMERA_KEY = 'meetclip.scatter.cam.v1'
 const CARD_W = 272
+
+function readSavedCamera() {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(CAMERA_KEY) || 'null')
+    if (!value) return null
+    const x = Number(value.x)
+    const y = Number(value.y)
+    const s = Number(value.s)
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(s)) return null
+    if (s < 0.35 || s > 2) return null
+    return { x, y, s }
+  } catch {
+    return null
+  }
+}
+
+function saveCamera(current) {
+  try {
+    sessionStorage.setItem(CAMERA_KEY, JSON.stringify({
+      x: Math.round(Number(current?.tx) || 0),
+      y: Math.round(Number(current?.ty) || 0),
+      s: Math.round((Number(current?.ts) || 1) * 1000) / 1000
+    }))
+  } catch {}
+}
+
+/** 整面墙的包围盒（卡片中心 + 宽高），给首屏取景用。 */
+function layoutBounds(layout) {
+  const hero = layout?.hero || { x: 0, y: 0, w: 540, h: 372 }
+  let left = hero.x - hero.w / 2
+  let right = hero.x + hero.w / 2
+  let top = hero.y - hero.h / 2
+  let bottom = hero.y + hero.h / 2
+  for (const node of Object.values(layout?.positions || {})) {
+    left = Math.min(left, node.x - node.w / 2)
+    right = Math.max(right, node.x + node.w / 2)
+    top = Math.min(top, node.y - node.h / 2)
+    bottom = Math.max(bottom, node.y + node.h / 2)
+  }
+  return { left, right, top, bottom }
+}
 
 function isFinitePoint(value) {
   return Number.isFinite(Number(value?.x)) && Number.isFinite(Number(value?.y))
@@ -70,6 +112,8 @@ export function ScatterCanvas({
   const worldRef = React.useRef(null)
   const gridRef = React.useRef(null)
   const { cam, flyTo, halt, zoomAt, home, stageSize: getStageSize } = useScatterCamera({ stageRef, worldRef, gridRef })
+  const fittedRef = React.useRef(false)
+  const restoredRef = React.useRef(false)
 
   const [manual, setManual] = React.useState(readManual)
   const manualRef = React.useRef(manual)
@@ -163,9 +207,37 @@ export function ScatterCanvas({
 
   React.useLayoutEffect(() => {
     const box = getStageSize()
+    // 同一次会话里回到首页时接着上次的视角；没有就按窗口宽度落在 Hero 上，等卡片齐了再取景。
+    const saved = readSavedCamera()
+    if (saved) {
+      flyTo(saved, { instant: true })
+      restoredRef.current = true
+      return
+    }
     flyTo(frameHome(box.w, box.h), { instant: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // 首屏取景：只在默认机位明显放不下整面墙时退后一点，别让边缘卡片只露半张。
+  // 卡片不多时保持 Hero 居中的构图，不为了几张小卡把画面缩小。
+  React.useEffect(() => {
+    if (restoredRef.current || fittedRef.current) return
+    if (!entries.length) return
+    const box = getStageSize()
+    const bounds = layoutBounds(layout)
+    const homeCam = frameHome(box.w, box.h)
+    const worldW = bounds.right - bounds.left
+    const worldH = bounds.bottom - bounds.top
+    if (worldW * homeCam.s <= box.w * 1.4 && worldH * homeCam.s <= box.h * 1.4) return
+    const next = fitToBounds(bounds, box.w, box.h)
+    if (!next) return
+    fittedRef.current = true
+    flyTo(next, { instant: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entriesSig, layout])
+
+  // 切到资料库再回来时恢复视角：卸载前把相机存进 sessionStorage。
+  React.useEffect(() => () => saveCamera(cam.current), [])
 
   // 首页 ⌘V 通过这里取「视野中心」的世界坐标，粘贴的卡片就落在眼前。
   React.useEffect(() => {

@@ -85,7 +85,8 @@ export function packMatchesFilter(pack, kind) {
       || (member.type === 'batch' && Boolean(member.active))
     ))
   }
-  if (kind === 'mark') return members.some((member) => ['highlight', 'note', 'image'].includes(member.type))
+  if (kind === 'mark') return members.some((member) => member.type === 'highlight')
+  if (kind === 'note') return members.some((member) => member.type === 'note')
   if (kind === 'doc') return members.some((member) => member.type === 'doc')
   if (FILTER_KINDS.includes(kind)) {
     return members.some((member) => (

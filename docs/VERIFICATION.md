@@ -1,3 +1,24 @@
+## 首页链接卡片删除与卡包全部删除（2026-12-09）
+
+### 需求与改动
+
+- **链接卡片删除**：首页的飞书文档/公众号/网页卡片原先只有「打开链接」，没有删除入口；现在悬停出现「删除」胶囊，右键菜单补齐「基于此卡片提问 / 图钉 / 打开链接 / 复制链接 / 删除链接卡片」，和记录、批次卡片同一套能力。确认后 `DELETE /api/cards/doc/{key}` 同时删除 `doc_cards` 记录、`会摘卡片/` 下的正文快照与 @ 菜单项；同名文件若正被记录卡片使用则保留。
+- **卡包全部删除**：卡包封面右上角、右键菜单、浮层底部新增「全部删除」。确认弹层按成员类型汇总数量；执行时先取消进行中的记录，再把记录批量移到废纸篓，最后删标记/便利签/图片/链接卡片和卡包本身。任何一项失败都保留卡包并在刷新后显示剩余成员，方便重试；「解散卡包」语义不变。
+- 新增纯函数 `client-src/components/home/pack-delete-model.js`：把卡包拆成 `records / batches / marks / notes / images / docs` 清单，批次成员从首页 `batches` 展开为具体记录；`runPackDelete` 负责取消、重试和失败汇总，React 层只做确认与 toast。
+- 删除后通过 `setLocalRevision` 触发统一刷新，并就地摘掉已删成功的便利签/图片/标记/文档，避免卡包删完墙面还残留成员卡。
+
+### 自动化验证
+
+- `node --test tests/*.test.mjs` → **413/413**；新增 `tests/pack-delete-model.test.mjs` 6 项（分类计数、批次展开与去重、缺批次报告、摘要、失败保留卡包、404 幂等），`tests/style.test.mjs` 增加链接卡片悬停删除与卡包删除按钮样式断言。
+- `node build/interaction-smoke.mjs` PASS：真实渲染首页后右键链接卡片，断言菜单五项齐全、取消不请求、确认后 `DELETE /api/cards/doc/doc-1` 且卡片从墙面消失；卡包封面按钮、右键菜单、浮层底部三个入口都弹确认，取消保留卡包，确认后便利签与卡包同时消失，空卡包不显示「全部删除」。
+- `node build/render-smoke.mjs` PASS。
+- 后端 `backend/tests/run-all.sh` → **34 个文件全 PASS**；`test_cards_doc` 18 项，新增「删除链接卡片」路由用例：卡片文件与首页/`/api/cards` 列表同时消失，重复删除返回 404。
+
+### 真实接口
+
+- 用 `ZHIBO_DATA_DIR=/tmp` 在 8399 起临时后端，真实 HTTP 走完 `POST /api/cards/doc` → `DELETE /api/cards/doc/{key}`：创建后 `会摘卡片/待删网页卡.md` 存在、`/api/home.documents` 有一张；删除返回 `{"removed":true}`，文件与首页条目同时消失，再删返回 404「链接卡片不存在」。
+- 已把 `client.js`、`backend/app/cards.py`、`backend/app/routes/cards.py` 同步到安装副本并留 `.bak-20261209-104001` 备份。同步时后端有 8 条链接任务在队列中，未擅自重启进程；重启 DSH 后新路由生效。
+
 ## 0.9.25 关于页升级改成显式确认（2026-11-26）
 
 ### 现象与改动

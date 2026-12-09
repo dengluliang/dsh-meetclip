@@ -7,6 +7,7 @@ import { LinkCardForm } from './capture/LinkCardForm.jsx'
 import { LoginRequiredNotice } from './login/LoginRequiredNotice.jsx'
 import { initialLanguage } from '../lib/language.js'
 import { openSettings } from '../lib/settings-bus.js'
+import { linkBatchLeftovers, linkBatchSummary, submittableEntries } from '../lib/link-batch.js'
 import { MAX_BATCH_LINKS, parseLinks, platformLabel, skipSummary } from '../lib/links.js'
 import {
   MAX_MEETING_FILES, batchImportBody, defaultPackTitle, filesFromPaths, mediaKind,
@@ -15,9 +16,16 @@ import {
 
 const KINDS = ['launch', 'video', 'meeting', 'doc']
 
-export function NewCaptureDialog({ t, onClose, onCreated, onSubmitted, statusData, initialUrl = '', initialKind = '' }) {
+// 视频表单：链接填进来就等于「我要导入」，所以预读全自动跑，不再让用户一条条点。
+// 400ms 防抖躲开打字过程，最多 3 条并发，免得一次贴 50 条就打 50 个请求。
+const AUTO_PREVIEW_DELAY = 400
+const AUTO_PREVIEW_CONCURRENCY = 3
+
+export function NewCaptureDialog({ t, onClose, onCreated, onSubmitted, statusData, initialUrl = '', initialUrls = null, initialKind = '' }) {
   const [kind, setKind] = React.useState(() => {
     if (initialKind) return initialKind
+    // 一组链接只可能是批量视频：直接落在「视频链接」表单上。
+    if (initialUrls?.length) return 'video'
     if (initialUrl) return 'launch'
     const preferred = localStorage.getItem('meetclip.newKindDefault') || 'remember'
     if (preferred !== 'remember') return preferred
@@ -118,17 +126,18 @@ export function NewCaptureDialog({ t, onClose, onCreated, onSubmitted, statusDat
             <div className="mc-notice" data-tone="info">已有 {health.active} 个任务在运行，新任务会排队；直播轮到后才开始采集。</div>
           ) : null}
           <div hidden={kind !== 'launch'}>
-            <LaunchForm t={t} health={health} initialUrl={initialUrl} onClose={onClose} onCreated={onCreated} />
+            <LaunchForm t={t} health={health} initialUrl={kind === 'launch' ? initialUrl : ''} onClose={onClose} onCreated={onCreated} />
           </div>
           <div hidden={kind !== 'video'}>
-            <VideoForm t={t} options={options} initialUrl={initialUrl} onClose={onClose}
-              onCreated={onCreated} onSubmitted={onSubmitted} />
+            <VideoForm t={t} options={options} initialUrl={kind === 'video' ? initialUrl : ''}
+              initialText={kind === 'video' && initialUrls?.length ? initialUrls.join('\n') : ''}
+              onClose={onClose} onCreated={onCreated} onSubmitted={onSubmitted} />
           </div>
           <div hidden={kind !== 'meeting'}>
             <MeetingForm t={t} options={options} optionsError={optionsError} onClose={onClose} onCreated={onCreated} />
           </div>
           <div hidden={kind !== 'doc'}>
-            <LinkCardForm t={t} onClose={onClose} onCreated={onCreated} />
+            <LinkCardForm t={t} initialUrl={kind === 'doc' ? initialUrl : ''} onClose={onClose} onCreated={onCreated} />
           </div>
         </div>
       </div>
@@ -238,20 +247,29 @@ export function LaunchForm({ t, health, initialUrl = '', onClose, onCreated }) {
   )
 }
 
-export function VideoForm({ t, options, initialUrl = '', batch = null, onClose, onCreated, onSubmitted }) {
-  const [text, setText] = React.useState(initialUrl)
+export function VideoForm({ t, options, initialUrl = '', initialText = '', batch = null, onClose, onCreated, onSubmitted }) {
+  // initialText 是一批链接：填进表单就等于用户已经决定了，直接进自动预读队列。
+  const [text, setText] = React.useState(initialText || initialUrl)
   const [entries, setEntries] = React.useState([])
   const [submitting, setSubmitting] = React.useState(false)
   const [error, setError] = React.useState('')
   const [result, setResult] = React.useState(null)
   const [lastCreated, setLastCreated] = React.useState(null)
-  const [previewingAll, setPreviewingAll] = React.useState(false)
   const textareaRef = React.useRef(null)
-  const autoPreviewRef = React.useRef('')
+  const entriesRef = React.useRef([])
+  const startedRef = React.useRef(new Set())
+  const queueRef = React.useRef([])
+  const runningRef = React.useRef(0)
   const parsed = React.useMemo(() => parseLinks(text), [text])
+  const acceptedUrls = React.useMemo(
+    () => parsed.accepted.slice(0, MAX_BATCH_LINKS).map((row) => row.url),
+    [parsed]
+  )
   const skippedText = skipSummary(parsed.skipped)
   const appendBatch = Boolean(batch?.id)
   const batchTotal = Number(batch?.total) || (batch?.members || []).length
+
+  entriesRef.current = entries
 
   React.useEffect(() => {
     const rows = parsed.accepted.slice(0, MAX_BATCH_LINKS)
@@ -259,27 +277,31 @@ export function VideoForm({ t, options, initialUrl = '', batch = null, onClose, 
       const existing = current.find((entry) => entry.url === row.url)
       return existing
         ? { ...existing, platform: row.platform }
-        : { url: row.url, platform: row.platform, loading: false, preview: null, failure: null, error: '', mode: 'auto', trackId: '' }
+        : { url: row.url, platform: row.platform, loading: false, preview: null, existing: null, failure: null, error: '', mode: 'auto', trackId: '' }
     }))
   }, [parsed])
 
+  // 贴进来/改完链接就自动预读；删掉的链接会从 started 里摘掉，重新贴回来还能再跑。
   React.useEffect(() => {
-    const first = entries[0]
-    if (!initialUrl || !first || first.preview || first.loading || autoPreviewRef.current === initialUrl) return
-    autoPreviewRef.current = initialUrl
-    previewEntry(0)
-  }, [entries, initialUrl])
+    if (!acceptedUrls.length) return undefined
+    const timer = setTimeout(() => schedulePreview(acceptedUrls), AUTO_PREVIEW_DELAY)
+    return () => clearTimeout(timer)
+  }, [acceptedUrls])
 
-  async function previewEntry(index) {
-    const entry = entries[index]
-    if (!entry || entry.loading) return
-    setEntries((current) => current.map((item, i) => i === index ? { ...item, loading: true, error: '' } : item))
+  // 按 url 定位，不按序号：预读是异步的，中途删一条卡片不会把结果写到别人身上。
+  async function previewUrl(url) {
+    if (!entriesRef.current.some((item) => item.url === url)) {
+      startedRef.current.delete(url)
+      return
+    }
+    setEntries((current) => current.map((item) => (item.url === url ? { ...item, loading: true, error: '' } : item)))
     try {
-      const preview = await previewLink(entry.url)
-      setEntries((current) => current.map((item, i) => i === index ? {
+      const preview = await previewLink(url)
+      setEntries((current) => current.map((item) => (item.url === url ? {
         ...item,
         loading: false,
         preview,
+        existing: preview?.existing || null,
         failure: preview?.ok ? null : {
           status: preview?.status || '',
           code: preview?.code || '',
@@ -290,44 +312,50 @@ export function VideoForm({ t, options, initialUrl = '', batch = null, onClose, 
         },
         error: preview?.ok ? '' : (preview?.message || t('new.notSupported')),
         trackId: preview?.default_subtitle_track_id || ''
-      } : item))
+      } : item)))
     } catch (failure) {
-      setEntries((current) => current.map((item, i) => i === index ? {
+      setEntries((current) => current.map((item) => (item.url === url ? {
         ...item, loading: false, failure: {
           status: 'error',
           message: failure?.message || String(failure),
           detail: failure?.message || String(failure),
           platform: item.platform || ''
         }, error: failure?.message || String(failure)
-      } : item))
+      } : item)))
     }
   }
 
-  async function previewAll() {
-    setPreviewingAll(true)
-    for (let index = 0; index < entries.length; index += 1) {
-      if (!entries[index].preview && !entries[index].loading) {
-        await previewEntry(index)
-      }
+  function pump() {
+    while (runningRef.current < AUTO_PREVIEW_CONCURRENCY && queueRef.current.length) {
+      const url = queueRef.current.shift()
+      runningRef.current += 1
+      previewUrl(url).finally(() => {
+        runningRef.current -= 1
+        pump()
+      })
     }
-    setPreviewingAll(false)
+  }
+
+  function schedulePreview(urls, { force = false } = {}) {
+    const targets = urls.filter((url) => url && (force || !startedRef.current.has(url)))
+    if (!targets.length) return
+    targets.forEach((url) => startedRef.current.add(url))
+    queueRef.current.push(...targets)
+    pump()
   }
 
   function updateText(next) {
     setText(next)
-    // 上一轮全部成功的结果只是提示；开始贴下一批时收起，避免误以为新链接已经加入。
-    if (result?.summary?.added && !result.summary.duplicates && !result.summary.failed) setResult(null)
+    // 上一轮的结果只是提示：开始贴下一批时收起。失败/队列满的行还留在输入框里，结果继续显示。
+    const pending = result?.rows?.some((row) => !row.ok && !row.duplicate)
+    if (!pending) setResult(null)
   }
 
-  function addLink() {
-    updateText(`${text.trimEnd()}${text.trim() ? '\n' : ''}`)
-    requestAnimationFrame(() => textareaRef.current?.focus())
-  }
-
-  function removeEntry(index) {
-    const urls = parsed.accepted.map((row) => row.url)
-    urls.splice(index, 1)
-    updateText(urls.join('\n'))
+  // 删掉一条卡片 = 从输入框里删掉那一行：输入框始终是唯一事实来源，提交时不会再带上它。
+  function removeEntry(url) {
+    startedRef.current.delete(url)
+    queueRef.current = queueRef.current.filter((item) => item !== url)
+    updateText(text.split('\n').filter((line) => !line.includes(url)).join('\n').replace(/\n{3,}/g, '\n\n').trim())
   }
 
   function pasteLinks(event) {
@@ -340,43 +368,35 @@ export function VideoForm({ t, options, initialUrl = '', batch = null, onClose, 
 
   /**
    * 提交一批链接。
-   * - `allowDuplicate` / `onlyUrls`：结果里的重复行可以确认后再次加入。
+   * - 预读已经判定「在库中」的条目不再提交；后端仍会兜底跳过并发期间才出现的重复。
    * - 一次提交即开启“连续添加”模式：批次卡或追加模式下表单不关闭，方便接着贴下一批。
    */
-  async function submit({ allowDuplicate = false, onlyUrls = null } = {}) {
-    const source = Array.isArray(onlyUrls)
-      ? entries.filter((entry) => onlyUrls.includes(entry.url))
-      : entries
+  async function submit() {
+    const items = submittableEntries(entries).map((entry) => ({
+      url: entry.url,
+      title: entry.preview?.title || '',
+      thumbnail: entry.preview?.thumbnail || '',
+      transcription_mode: entry.mode,
+      subtitle_track_id: entry.trackId || null
+    }))
+    if (!items.length) return
+    // 预读阶段就跳过的重复没有发给后端，仍计入「自动跳过」，结果口径和逐条结果一致。
+    const skippedBeforeSubmit = entries.filter((entry) => entry.existing).length
     setSubmitting(true)
     setError('')
     try {
-      const items = source
-        .filter((entry) => entry.url)
-        .map((entry) => ({
-          url: entry.url,
-          title: entry.preview?.title || '',
-          thumbnail: entry.preview?.thumbnail || '',
-          transcription_mode: entry.mode,
-          subtitle_track_id: entry.trackId || null,
-          allow_duplicate: Boolean(allowDuplicate)
-        }))
-      if (items.length === 0) throw new Error(t('new.maxLinks'))
       const multiRound = appendBatch || Boolean(lastCreated)
       const response = await addLinks(items, { batchId: batch?.id })
       const rows = response?.results || []
       const created = rows.filter((row) => row.ok && row.id)
-      const summary = {
-        added: created.length,
-        duplicates: rows.filter((row) => row.duplicate).length,
-        failed: rows.filter((row) => !row.ok && !row.duplicate).length,
-        queueFull: rows.filter((row) => row.queue_full).length
-      }
+      const summary = linkBatchSummary(rows)
+      summary.skipped += skippedBeforeSubmit
       const stayOpen = Boolean(response?.batch) || multiRound
       setResult({ ok: response?.ok, rows, summary, stayOpen })
-      if (!created.length) return
-      // 已加入的行从输入框移走；失败/重复行留着，改完或确认后可以直接再提交。
-      const keep = new Set(rows.filter((row) => !row.ok).map((row) => row.url))
+      // 已加入、已自动跳过的行都从输入框移走；失败/队列满行留着，改完可以直接再提交。
+      const keep = new Set(linkBatchLeftovers(rows))
       setText(entries.filter((entry) => keep.has(entry.url)).map((entry) => entry.url).join('\n'))
+      if (!created.length) return
       if (stayOpen) {
         const payload = response.batch
           ? { batch: response.batch, summary, appended: appendBatch }
@@ -390,18 +410,8 @@ export function VideoForm({ t, options, initialUrl = '', batch = null, onClose, 
     } catch (failure) {
       const rows = failure?.data?.results
       if (Array.isArray(rows) && rows.length) {
-        // 全部重复/失败时后端回 400；照样按行展示原因，而不是只留一个 HTTP 400。
-        setResult({
-          ok: false,
-          rows,
-          summary: {
-            added: 0,
-            duplicates: rows.filter((row) => row.duplicate).length,
-            failed: rows.filter((row) => !row.ok && !row.duplicate).length,
-            queueFull: rows.filter((row) => row.queue_full).length
-          },
-          stayOpen: false
-        })
+        // 全部失败/队列已满时后端回 400；照样按行展示原因，而不是只留一个 HTTP 400。
+        setResult({ ok: false, rows, summary: linkBatchSummary(rows), stayOpen: false })
         setError('')
       } else {
         setError(failure?.message || String(failure))
@@ -416,12 +426,13 @@ export function VideoForm({ t, options, initialUrl = '', batch = null, onClose, 
     onClose?.()
   }
 
-  const canSubmit = entries.length > 0 && !submitting && entries.every((entry) => !entry.loading)
-  const duplicateUrls = result?.rows?.filter((row) => row.duplicate).map((row) => row.url) || []
+  const submittable = submittableEntries(entries)
+  const duplicateCount = entries.filter((entry) => entry.existing).length
+  const canSubmit = submittable.length > 0 && !submitting && entries.every((entry) => !entry.loading)
   const summaryParts = []
   if (result?.summary) {
     if (result.summary.added) summaryParts.push(t('new.addedCount').replace('{n}', String(result.summary.added)))
-    if (result.summary.duplicates) summaryParts.push(t('new.duplicateCount').replace('{n}', String(result.summary.duplicates)))
+    if (result.summary.skipped) summaryParts.push(t('new.duplicateCount').replace('{n}', String(result.summary.skipped)))
     if (result.summary.failed) summaryParts.push(t('new.failedCount').replace('{n}', String(result.summary.failed)))
   }
 
@@ -435,17 +446,11 @@ export function VideoForm({ t, options, initialUrl = '', batch = null, onClose, 
       <textarea ref={textareaRef} className="mc-input mc-textarea" value={text}
         onChange={(event) => updateText(event.target.value)} onPaste={pasteLinks}
         placeholder={'https://www.bilibili.com/video/…\nhttps://www.youtube.com/watch?v=…'} spellCheck={false} rows={4} />
-      <div className="mc-actions">
-        <button type="button" className="mc-button mc-button-small" onClick={addLink} disabled={entries.length >= MAX_BATCH_LINKS}>增加链接</button>
-        <button type="button" className="mc-button" onClick={previewAll} disabled={entries.length === 0 || previewingAll}>
-          {previewingAll ? t('new.checking') : t('new.previewAll')}
-        </button>
-        <span className="mc-foot-meta">{entries.length} / {MAX_BATCH_LINKS}</span>
-      </div>
-      {parsed.total ? (
+      {parsed.total && (skippedText || !entries.length) ? (
         <p className="mc-foot-meta" role="status">
-          已识别 {entries.length} 条视频链接{skippedText ? ` · 自动跳过：${skippedText}` : ''}
-          {entries.length >= MAX_BATCH_LINKS && parsed.skipped.overflow ? ` · 单次最多 ${MAX_BATCH_LINKS} 条` : ''}
+          {entries.length
+            ? `已跳过：${skippedText}`
+            : `没识别到可导入的视频链接${skippedText ? `（${skippedText}）` : ''}`}
         </p>
       ) : null}
       {entries.some((entry) => entry.platform === 'douyin') ? (
@@ -454,39 +459,41 @@ export function VideoForm({ t, options, initialUrl = '', batch = null, onClose, 
         </div>
       ) : null}
 
-      {entries.map((entry, index) => (
-        <VideoEntry key={`${entry.url}-${index}`} t={t} entry={entry} index={index}
-          removable={entries.length > 1}
-          onRemove={() => removeEntry(index)}
-          onChangeTrack={(trackId) => setEntries((current) => current.map((item, i) => i === index ? { ...item, trackId } : item))}
-          onChangeMode={(mode) => setEntries((current) => current.map((item, i) => i === index ? { ...item, mode } : item))}
-          onPreview={() => previewEntry(index)} />
+      {entries.map((entry) => (
+        <VideoEntry key={entry.url} t={t} entry={entry}
+          onRemove={() => removeEntry(entry.url)}
+          onChangeTrack={(trackId) => setEntries((current) => current.map((item) => (item.url === entry.url ? { ...item, trackId } : item)))}
+          onChangeMode={(mode) => setEntries((current) => current.map((item) => (item.url === entry.url ? { ...item, mode } : item)))}
+          onPreview={() => schedulePreview([entry.url], { force: true })} />
       ))}
+
+      {duplicateCount ? (
+        <p className="mc-foot-meta mc-entry-skip" role="status">
+          {submittable.length
+            ? t('new.duplicateHint').replace('{n}', String(duplicateCount))
+            : t('new.allDuplicates')}
+        </p>
+      ) : null}
 
       {error ? <div className="mc-error-text" role="alert">{error}</div> : null}
       {result ? (
         <div className="mc-result-list">
-          {summaryParts.length || duplicateUrls.length ? (
+          {summaryParts.length ? (
             <div className="mc-result-summary">
               <span>
                 {summaryParts.join(' · ')}
                 {result.stayOpen && result.summary?.added ? ` · ${t('new.continueHint')}` : ''}
                 {result.summary?.queueFull ? ` · ${t('new.queueFullHint')}` : ''}
-                {!result.summary?.added && result.summary?.duplicates ? ` · ${t('new.forceHint')}` : ''}
               </span>
-              {duplicateUrls.length ? (
-                <button type="button" className="mc-button mc-button-small" disabled={submitting}
-                  onClick={() => submit({ allowDuplicate: true, onlyUrls: duplicateUrls })}>
-                  {t('new.forceDuplicates')}
-                </button>
-              ) : null}
             </div>
           ) : null}
           {result.rows.map((row, index) => (
             <div key={index} className="mc-result-row">
-              <span className={row.ok ? 'mc-ok-text' : 'mc-error-text'}>{row.ok ? '✓' : '×'}</span>
+              <span className={row.ok ? 'mc-ok-text' : row.duplicate ? 'mc-skip-text' : 'mc-error-text'}>
+                {row.ok ? '✓' : row.duplicate ? '⊘' : '×'}
+              </span>
               <span className="mc-result-title">{row.title || row.url}</span>
-              <span>{row.ok ? (row.duplicate ? t('new.duplicate') : t('new.queueAdded')) : row.message}</span>
+              <span>{row.ok ? t('new.queueAdded') : row.duplicate ? t('new.duplicate') : row.message}</span>
             </div>
           ))}
         </div>
@@ -504,7 +511,7 @@ export function VideoForm({ t, options, initialUrl = '', batch = null, onClose, 
   )
 }
 
-function VideoEntry({ t, entry, removable, onRemove, onChangeTrack, onChangeMode, onPreview }) {
+function VideoEntry({ t, entry, onRemove, onChangeTrack, onChangeMode, onPreview }) {
   const preview = entry.preview
   const tracks = preview?.subtitle_tracks || []
   const needsTrack = preview?.subtitle_status === 'available' && tracks.length > 0 && !entry.trackId
@@ -512,7 +519,7 @@ function VideoEntry({ t, entry, removable, onRemove, onChangeTrack, onChangeMode
   React.useEffect(() => { setThumbFailed(false) }, [preview?.thumbnail])
   const thumbnail = thumbFailed ? '' : (preview?.thumbnail || '')
   return (
-    <div className="mc-preview-card mc-preview-entry">
+    <div className="mc-preview-card mc-preview-entry" data-skip={entry.existing ? 'true' : undefined}>
       {thumbnail ? (
         <img src={thumbnail} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
           onError={() => setThumbFailed(true)} />
@@ -520,15 +527,17 @@ function VideoEntry({ t, entry, removable, onRemove, onChangeTrack, onChangeMode
         <span className="mc-preview-thumb-placeholder">{platformLabel(preview?.platform || entry.platform)}</span>
       )}
       <div className="mc-preview-main">
-        <strong>{preview?.title && preview.title !== '未命名视频' ? preview.title : entry.url}</strong>
-        <span>{[platformLabel(preview?.platform || entry.platform), preview?.uploader, preview?.duration ? duration(preview.duration) : '', preview?.filesize ? bytes(preview.filesize) : '', preview?.ok ? preview?.message : ''].filter(Boolean).join(' · ')}</span>
+        <strong>{preview?.title && preview.title !== '未命名视频' ? preview.title : (entry.existing?.title || entry.url)}</strong>
+        <span>{[platformLabel(preview?.platform || entry.platform), preview?.uploader, preview?.duration ? duration(preview.duration) : '', preview?.filesize ? bytes(preview.filesize) : '', preview?.ok && !entry.existing ? preview?.message : ''].filter(Boolean).join(' · ')}</span>
         {entry.loading ? <span>{t('new.checking')}</span> : null}
-        {entry.failure ? (
+        {entry.existing ? (
+          <span className="mc-entry-skip">{t('new.duplicate')}</span>
+        ) : entry.failure ? (
           <LoginRequiredNotice failure={entry.failure} platform={entry.failure.platform || preview?.platform || entry.platform}
             onRetry={onPreview} />
         ) : entry.error ? <span className="mc-error-text">{entry.error}</span> : null}
         <div className="mc-entry-controls">
-          {preview?.ok && preview?.subtitle_status === 'available' ? (
+          {!entry.existing && preview?.ok && preview?.subtitle_status === 'available' ? (
             <>
               <select className="mc-input mc-select" value={entry.mode} onChange={(event) => onChangeMode(event.target.value)} aria-label="转写方式">
                 <option value="auto">字幕优先</option>
@@ -542,13 +551,13 @@ function VideoEntry({ t, entry, removable, onRemove, onChangeTrack, onChangeMode
               ) : null}
             </>
           ) : null}
-          {(entry.error || preview?.ok === false) && !entry.failure?.action ? (
+          {!entry.existing && (entry.error || preview?.ok === false) && !entry.failure?.action ? (
             <button type="button" className="mc-button mc-button-small" onClick={onPreview} disabled={entry.loading}>重试</button>
-          ) : !preview ? (
-            <button type="button" className="mc-button mc-button-small" onClick={onPreview} disabled={entry.loading}>{t('new.preview')}</button>
           ) : null}
+          <button type="button" className="mc-button mc-button-small mc-entry-remove" data-variant="danger"
+            onClick={onRemove} aria-label={`删除 ${entry.url}`}>删除</button>
         </div>
-        {preview?.ok && preview?.subtitle_status !== 'available' ? (
+        {!entry.existing && preview?.ok && preview?.subtitle_status !== 'available' ? (
           <span className="mc-foot-meta">未发现可用字幕，将使用云端 ASR 转写。</span>
         ) : null}
       </div>

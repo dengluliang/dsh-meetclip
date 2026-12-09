@@ -7,10 +7,10 @@ import updateCss from './update.css'
 import backupCss from './backup.css'
 import { MeetClipIcon } from './components/Icon.jsx'
 import { Panel } from './components/Panel.jsx'
-import { Settings } from './components/Settings.jsx'
+import { Deferred } from './components/Deferred.jsx'
 import { createAgentBridge, installAgentBridge } from './lib/agent.js'
 import { registerCardReferenceSource } from './lib/cards.js'
-import { en, translator, zh } from './lib/i18n.js'
+import { translator, zh } from './lib/i18n.js'
 import { installStyles } from './lib/styles.js'
 
 export const inject = ['slots']
@@ -29,7 +29,9 @@ export function apply(ctx) {
   ctx.effect(() => {
     const disposers = []
     if (locale && typeof locale.register === 'function') {
-      const entries = [['zh-CN', zh], ['en', en], ['zh', zh], ['en-US', en]]
+      // 只有中文一套文案：连 en 也注册 zh，宿主切到英文时面板仍然是中文，
+      // 而不是出现「一半英文一半中文」。
+      const entries = [['zh-CN', zh], ['zh', zh], ['en', zh], ['en-US', zh]]
       for (const [id, dictionary] of entries) {
         try {
           const dispose = locale.register('meetclip', id, dictionary)
@@ -60,7 +62,13 @@ export function apply(ctx) {
   }
 
   const PanelView = withLocale(Panel)
-  const SettingsView = withLocale(Settings)
+  // 设置页在按需 chunk 里（client.settings.js）：只有宿主真的展开这个分区时才取。
+  const SettingsView = withLocale(function MeetClipSettingsSection(props) {
+    return (
+      <Deferred chunk="settings" view="Settings" props={props}
+        loading={<div className="mc-deferred-note">正在加载设置…</div>} />
+    )
+  })
 
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',

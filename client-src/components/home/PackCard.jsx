@@ -33,7 +33,7 @@ function Thumb({ member, entry }) {
   )
 }
 
-function CoverFace({ item, members, memberEntries }) {
+function CoverFace({ item, members, memberEntries, onDeleteAll }) {
   const title = cleanText(item?.title, 90) || '未命名卡包'
   const count = Number(item?.count) || members.length
   const active = Number(item?.active_count) > 0
@@ -48,6 +48,13 @@ function CoverFace({ item, members, memberEntries }) {
         {!/^卡包/.test(title) ? <span className="mc-pack-cover-chip">卡包</span> : null}
         {active ? <i className="mc-pack-cover-dot" aria-label="包含进行中的卡片" /> : null}
         <span className="mc-pack-cover-count">{count} 张</span>
+        {onDeleteAll && count > 0 ? (
+          <button type="button" className="mc-pack-delete" title="全部删除" aria-label="全部删除"
+            onClick={(event) => { event.stopPropagation(); onDeleteAll() }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+            }}>×</button>
+        ) : null}
       </div>
       <h3 className="mc-pack-cover-title">{title}</h3>
       {comp ? <p className="mc-pack-cover-comp">{comp}</p> : null}
@@ -83,7 +90,7 @@ function BackFace({ entry, member, slot }) {
   )
 }
 
-export function PackCard({ item, memberEntries = null, onOpen, onMenu }) {
+export function PackCard({ item, memberEntries = null, onOpen, onMenu, onDeleteAll }) {
   const members = Array.isArray(item?.members) ? item.members : []
   const count = Number(item?.count) || members.length
   const active = Number(item?.active_count) > 0 || members.some((member) => member.active)
@@ -121,7 +128,7 @@ export function PackCard({ item, memberEntries = null, onOpen, onMenu }) {
               slot={index + 1}
             />
           ))}
-          <CoverFace item={item} members={members} memberEntries={memberEntries} />
+          <CoverFace item={item} members={members} memberEntries={memberEntries} onDeleteAll={onDeleteAll} />
         </>
       )}
     </article>

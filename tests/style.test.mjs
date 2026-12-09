@@ -3,6 +3,21 @@ import test from 'node:test'
 import { readFile } from 'node:fs/promises'
 import { installStyles } from '../client-src/lib/styles.js'
 
+/**
+ * 字号与间距现在写成 var(--mc-fs-*) / var(--mc-sp-*)，但下面这些断言说的是
+ * 「两处间距相等」「标记列宽 = 勾选框宽 + 左右留白」这类关系，读像素最直观。
+ * 所以先把 token 展开成 px 再匹配：关系断言不变，写死的魔法数字也不会被当成依据。
+ */
+function withTokens(css) {
+  const tokens = new Map()
+  for (const match of css.matchAll(/(--mc-(?:fs|sp)-[a-z0-9]+)\s*:\s*([\d.]+)px/g)) {
+    tokens.set(match[1], match[2])
+  }
+  return css.replace(/var\((--mc-(?:fs|sp)-[a-z0-9]+)\)/g, (whole, name) => (
+    tokens.has(name) ? `${tokens.get(name)}px` : whole
+  ))
+}
+
 test('installs a tagged stylesheet and removes it on dispose', () => {
   const appended = []
   const tag = {
@@ -39,8 +54,9 @@ test('built client contains the stylesheet and direct injection code', async () 
 // 该容器必须自己钉住基准字号，辅助文字也必须显式给 size，否则会变大字。
 test('settings slot pins its own typography', async () => {
   const client = await readFile(new URL('../client.js', import.meta.url), 'utf8')
-  assert.match(client, /\.mc-settings-shell \{[^}]*font-size: 12\.5px/)
-  assert.match(client, /\.mc-settings-panel \.mc-foot-meta \{[^}]*font-size: 12px/)
+  // 钉 token 而不是某个像素值：改阶梯时只有一处要动，这条断言仍然守得住「自己钉住基准字号」。
+  assert.match(client, /\.mc-settings-shell \{[^}]*font-size: var\(--mc-fs-md\)/)
+  assert.match(client, /\.mc-settings-panel \.mc-foot-meta \{[^}]*font-size: var\(--mc-fs-sm\)/)
 })
 
 // 便利签 / 待办 / 图片卡的「删除」与记录卡共用同一套右上角胶囊：同样内缩、悬停才出现。
@@ -55,6 +71,8 @@ test('note and image cards share the record card delete pill', async () => {
   assert.match(css, /\.mc-sticky-card:hover \.mc-card-actions/)
   assert.match(css, /\.mc-sticky-card:focus-within \.mc-card-actions/)
   assert.match(css, /\.mc-image-card:hover \.mc-card-actions/)
+  assert.match(css, /\.mc-doc-wall-card:hover \.mc-card-actions/)
+  assert.match(css, /\.mc-doc-wall-card:focus-within \.mc-card-actions/)
   assert.match(css, /\.mc-card-actions button\[data-action='delete'\] \{ color: #c1443d; \}/)
   assert.match(css, /\.mc-scatter-card\.is-pinned \.mc-card-actions \{ opacity: 0 !important; pointer-events: none; \}/)
   assert.doesNotMatch(css, /\.mc-sticky-delete|\.mc-image-delete/)
@@ -102,7 +120,7 @@ test('pack card, glow and full-card overlay styles are present', async () => {
   assert.match(css, /\.mc-pack-back,\n\.mc-pack-cover \{/)
   assert.match(css, /\.mc-pack-back\[data-slot='2'\] \{ transform: translate/)
   // 封面是包名的唯一载体：标题必须够大，底片条必须存在，否则又退回「包里第一张卡」。
-  assert.match(css, /\.mc-pack-cover-title \{[^}]*font-size: 17\.5px/)
+  assert.match(css, /\.mc-pack-cover-title \{[^}]*font-size: var\(--mc-fs-xl\)/)
   assert.match(css, /\.mc-pack-strip \{[^}]*height: 38px/)
   assert.match(css, /\.mc-pack-glow \{[^}]*box-shadow:/)
   assert.doesNotMatch(css, /\.mc-pack-outline/)
@@ -114,6 +132,8 @@ test('pack card, glow and full-card overlay styles are present', async () => {
   assert.match(css, /\.mc-pack-drop-marker \{/)
   assert.doesNotMatch(css, /\.mc-pack-sort-handle/)
   assert.match(css, /\.mc-pack-undo \{/)
+  assert.match(css, /\.mc-pack-delete \{[^}]*cursor: pointer/)
+  assert.match(css, /\.mc-pack-delete:hover, \.mc-pack-delete:focus-visible/)
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.mc-pack-glow/)
   // 深色标记由 DSH 打在 body 上（body[data-ds-dark-theme]），预览页仍用 :root[data-theme='dark']；
   // 两者都写进 :is()，只写其中一种时另一种就是死代码。
@@ -147,7 +167,7 @@ test('dark overrides cover both host and preview theme hooks', async () => {
 // 会议模板把结论和待办并进同一节：序号和勾选框必须共用一条标记列——
 // 列宽一样（正文左边缘才对齐），两个标记也都在这一格里居中（往下扫才是同一根光轴）。
 test('conclusion numbers and todo checkboxes share one marker column', async () => {
-  const css = await readFile(new URL('../client-src/styles.css', import.meta.url), 'utf8')
+  const css = withTokens(await readFile(new URL('../client-src/styles.css', import.meta.url), 'utf8'))
   const num = (rule, pattern) => Number((rule.match(pattern) || [])[1])
   const list = (css.match(/\.mc-minutes-list \{[^}]*\}/g) || []).find((rule) => rule.includes('--mc-marker')) || ''
   const li = (css.match(/\.mc-minutes-list li \{[^}]*\}/g) || [])[0] || ''
@@ -171,7 +191,7 @@ test('conclusion numbers and todo checkboxes share one marker column', async () 
 // 合并节里结论块和待办块要能分开：待办跟在结论后面时补一档间距，
 // 只挂在相邻选择器上，单独出现待办（视频/直播模板）时不会留下悬空的外边距。
 test('the todo block is set off from the conclusions above it', async () => {
-  const css = await readFile(new URL('../client-src/styles.css', import.meta.url), 'utf8')
+  const css = withTokens(await readFile(new URL('../client-src/styles.css', import.meta.url), 'utf8'))
   const rule = (css.match(/\.mc-minutes-conclusions \+ \.mc-minutes-todos \{[^}]*\}/g) || [])[0] || ''
   const gap = Number((rule.match(/margin-top:\s*(\d+)px/) || [])[1])
   const itemGap = Number((css.match(/\.mc-minutes-list \{[^}]*gap: (\d+)px/) || [])[1])

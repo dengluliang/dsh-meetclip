@@ -1,11 +1,11 @@
 import {
-  addMark, cancelLink, cancelSession, deleteMark,
+  cancelLink, cancelSession,
   appSettings, deleteSession, duplicateSession, exportFormatUrl, exportMarkdown, exportZipUrl, fileUrl,
   getSession, keepGoing,
   saveAppSettings,
   renameSession, retranscribeSession, retryLink,
   reconnectSession, resumeSession,
-  revealRecord, saveRecordNotes, searchRecord, startSession, stopSession, updateMark
+  revealRecord, saveRecordNotes, searchRecord, startSession, stopSession
 } from '../lib/api.js'
 import { motionOf, shouldReloadForEvent } from '../lib/liveEvents.js'
 import { createReloadGate } from '../lib/reload-gate.js'
@@ -68,18 +68,14 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   const [error, setError] = React.useState('')
   const [loading, setLoading] = React.useState(true)
   const [tab, setTab] = React.useState('content')
-  const [inspector, setInspector] = React.useState('marks')
+  // 打点入口已移除，检查器默认落在「信息」；历史标记仍在「标记」页只读展示。
+  const [inspector, setInspector] = React.useState('info')
   const [eventsConnected, setEventsConnected] = React.useState(false)
   const [exportData, setExportData] = React.useState(null)
   const [exporting, setExporting] = React.useState(false)
   const [actionBusy, setActionBusy] = React.useState('')
   const [toast, setToast] = React.useState(null)
   const [confirm, setConfirm] = React.useState(null)
-  const [markOpen, setMarkOpen] = React.useState(false)
-  const [markTime, setMarkTime] = React.useState(0)
-  const [markText, setMarkText] = React.useState('')
-  const [editingMark, setEditingMark] = React.useState(null)
-  const [undoMark, setUndoMark] = React.useState(null)
   const [lightbox, setLightbox] = React.useState(null)
   const [pendingSeek, setPendingSeek] = React.useState(null)
   const [editingTitle, setEditingTitle] = React.useState(false)
@@ -210,8 +206,6 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     detailSnapshotRef.current = null
     setError('')
     setTab('content')
-    setMarkOpen(false)
-    setUndoMark(null)
     setSelectedMarkId(null)
     setSelectedShots(new Set())
     setShotLimit(SHOT_PAGE_SIZE)
@@ -491,17 +485,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
         target.tagName === 'SELECT' || target.isContentEditable)
       const root = document.querySelector('.mc-root')
       const inside = root && target && root.contains(target)
-      if (event.key === 'Enter' && markOpen && typing) {
-        event.preventDefault()
-        saveMark()
-        return
-      }
       if (event.key === 'Escape') {
-        if (markOpen) {
-          event.preventDefault()
-          setMarkOpen(false)
-          return
-        }
         if (lightbox || menuOpen || findOpen) {
           event.preventDefault()
           setLightbox(null)
@@ -542,12 +526,6 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
         event.preventDefault()
         if (mediaRef.current.paused) mediaRef.current.play?.().catch(() => {})
         else mediaRef.current.pause?.()
-      } else if (event.key === 'm' || event.key === 'M') {
-        event.preventDefault()
-        openMark()
-      } else if (modifier && event.key.toLowerCase() === 'z' && undoMark) {
-        event.preventDefault()
-        restoreMark()
       } else if (modifier && event.key.toLowerCase() === 'f') {
         if (tab !== 'content') return
         event.preventDefault()
@@ -556,18 +534,6 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
         if (tab !== 'content') return
         event.preventDefault()
         stepFind(event.shiftKey ? -1 : 1)
-      } else if (event.key === 'Delete' || event.key === 'Backspace') {
-        if (inspector !== 'marks' || !selectedMarkId) return
-        const mark = marks.find((item) => item.id === selectedMarkId)
-        if (!mark) return
-        event.preventDefault()
-        removeMark(mark)
-      } else if (event.key === 'Enter') {
-        if (inspector !== 'marks' || !selectedMarkId) return
-        const mark = marks.find((item) => item.id === selectedMarkId)
-        if (!mark) return
-        event.preventDefault()
-        openMark(mark)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -922,67 +888,6 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     setMenuOpen(false)
   }
 
-  function openMark(mark = null) {
-    if (mark) {
-      setEditingMark(mark)
-      setMarkTime(mark.ts)
-      setMarkText(mark.note || '')
-    } else {
-      const time = mediaRef.current?.currentTime || currentTime || (transcripts.length ? transcripts[transcripts.length - 1].end : 0)
-      setEditingMark(null)
-      setMarkTime(Number(time) || 0)
-      setMarkText('')
-    }
-    setMarkOpen(true)
-  }
-
-  async function saveMark() {
-    if (actionBusy) return
-    setActionBusy('mark')
-    try {
-      if (editingMark) {
-        await updateMark(editingMark.id, editingMark.ts, markText.trim())
-      } else {
-        await addMark(sessionId, Number(markTime) || 0, markText.trim())
-      }
-      setMarkOpen(false)
-      setEditingMark(null)
-      await load(true)
-      showToast(t('mark.added'))
-    } catch (failure) {
-      showToast(failure?.message || t('mark.error'))
-    } finally {
-      setActionBusy('')
-    }
-  }
-
-  async function removeMark(mark) {
-    if (actionBusy) return
-    setActionBusy('mark')
-    try {
-      await deleteMark(mark.id)
-      await load(true)
-      setUndoMark(mark)
-      showToast(t('mark.deleted'), { label: t('mark.undo'), run: () => restoreMark(mark) })
-    } catch (failure) {
-      showToast(failure?.message || t('mark.error'))
-    } finally {
-      setActionBusy('')
-    }
-  }
-
-  async function restoreMark(mark = undoMark) {
-    if (!mark) return
-    try {
-      await addMark(sessionId, mark.ts, mark.note || '')
-      setUndoMark(null)
-      setToast(null)
-      await load(true)
-    } catch (failure) {
-      showToast(failure?.message || t('mark.error'))
-    }
-  }
-
   async function act(label, operation, message) {
     setActionBusy(label)
     try {
@@ -1160,22 +1065,6 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     ]
   }
 
-  function markMenu(mark) {
-    return [
-      { id: 'jump', label: '跳转', onSelect: () => { setSelectedMarkId(mark.id); seek(mark.ts) } },
-      { id: 'edit', label: '编辑批注', hint: '↵', onSelect: () => openMark(mark) },
-      {
-        id: 'copy',
-        label: '复制',
-        onSelect: () => copyText(`[${clock(mark.ts)}] ${mark.note || ''}`)
-          .then(() => showToast('已复制标记'))
-          .catch((failure) => showToast(failure?.message || '复制失败'))
-      },
-      { separator: true },
-      { id: 'delete', label: '删除', danger: true, onSelect: () => removeMark(mark) }
-    ]
-  }
-
   function speakerMenu(speaker, speakers, actions) {
     return [
       { id: 'rename', label: '重命名…', onSelect: actions.rename },
@@ -1276,22 +1165,12 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
             <button type="button" className="mc-button mc-button-small" disabled={Boolean(actionBusy)}
               onClick={() => act('cancel', () => cancelLink(sessionId))}>{t('new.cancel')}</button>
           ) : null}
-          {partial ? (
-            <button type="button" className="mc-button mc-button-small" data-variant="primary" disabled={Boolean(actionBusy)}
-              title={t('detail.fillMissingHint').replace('{count}', String(missingCount))}
-              onClick={confirmResume}>
-              {actionBusy === 'retranscribe' ? t('status.processing') : t('detail.fillMissing')}
-            </button>
-          ) : null}
           {untranscribed ? (
             <button type="button" className="mc-button mc-button-small" data-variant="primary" disabled={Boolean(actionBusy)}
               onClick={confirmStart}>
               {actionBusy === 'start-transcribe' ? t('status.processing') : t('detail.startTranscribe')}
             </button>
           ) : null}
-          <button type="button" className="mc-button mc-button-small" onClick={() => openMark()} disabled={Boolean(actionBusy)}>
-            {t('mark.add')}
-          </button>
           <div className="mc-more">
             <button type="button" className="mc-button mc-button-small" onClick={() => setMenuOpen((value) => !value)}>
               {t('detail.more')}
@@ -1431,22 +1310,12 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
         </div>
       ) : null}
 
-      {markOpen ? (
-        <div className="mc-mark-editor">
-          <span className="mc-mono">{clock(markTime)}</span>
-          <input className="mc-input" autoFocus value={markText} onChange={(event) => setMarkText(event.target.value)}
-            placeholder={t('mark.placeholder')} aria-label={t('mark.add')} />
-          <button type="button" className="mc-button mc-button-small" data-variant="primary" onClick={saveMark} disabled={Boolean(actionBusy)}>{t('mark.save')}</button>
-          <button type="button" className="mc-button mc-button-small" onClick={() => { setMarkOpen(false); setEditingMark(null) }}>{t('mark.cancel')}</button>
-        </div>
-      ) : null}
-
       <div className="mc-detail-tabs" role="tablist">
         <button type="button" role="tab" aria-selected={tab === 'content'} data-active={tab === 'content'}
           className="mc-tab" onClick={() => setTab('content')}>{t('detail.content')}</button>
         <button type="button" role="tab" aria-selected={tab === 'minutes'} data-active={tab === 'minutes'}
           className="mc-tab" onClick={() => setTab('minutes')}>{t('detail.minutes') || '纪要'}</button>
-        <span className="mc-tab-hint">{tab === 'minutes' ? '点击预览进入编辑' : t('mark.shortcut')}</span>
+        {tab === 'minutes' ? <span className="mc-tab-hint">点击预览进入编辑</span> : null}
       </div>
 
       {findOpen ? (
@@ -1619,18 +1488,12 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
               <div className="mc-inspector-body">
                 {marks.length === 0 ? <div className="mc-inline-empty"><strong>{t('detail.noMarks')}</strong></div> : (
                   marks.map((mark) => (
-                    <div key={mark.id} className="mc-mark-item" data-selected={selectedMarkId === mark.id}
-                      onContextMenu={(event) => openMenu(event, markMenu(mark))}>
+                    <div key={mark.id} className="mc-mark-item" data-selected={selectedMarkId === mark.id}>
                       <button type="button" className="mc-mark"
-                        onClick={() => { setSelectedMarkId(mark.id); seek(mark.ts) }}
-                        onDoubleClick={() => { setSelectedMarkId(mark.id); openMark(mark) }}>
+                        onClick={() => { setSelectedMarkId(mark.id); seek(mark.ts) }}>
                         <span className="mc-mono">{clock(mark.ts)}</span>
                         <span>{mark.note || '—'}</span>
                       </button>
-                      <span className="mc-mark-actions">
-                        <button type="button" className="mc-icon-button mc-icon-button-xs" onClick={() => openMark(mark)} aria-label={t('mark.edit')}>✎</button>
-                        <button type="button" className="mc-icon-button mc-icon-button-xs" onClick={() => removeMark(mark)} aria-label={t('mark.delete')}>×</button>
-                      </span>
                     </div>
                   ))
                 )}
@@ -1708,13 +1571,6 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
                 ) : null}
                 {detail?.media_path ? (
                   <div className="mc-actions mc-actions-column">
-                    {partial ? (
-                      <button type="button" className="mc-button mc-button-small" data-variant="primary"
-                        disabled={Boolean(actionBusy)} onClick={confirmResume}>
-                        {actionBusy === 'retranscribe' ? t('status.processing')
-                          : t('detail.fillMissingMenu').replace('{count}', String(missingCount))}
-                      </button>
-                    ) : null}
                     <button type="button" className="mc-button mc-button-small" disabled={Boolean(actionBusy)}
                       onClick={confirmRestart}>
                       {t('detail.restart')}…

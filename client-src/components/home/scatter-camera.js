@@ -23,6 +23,24 @@ export function frameHome(stageWidth, stageHeight) {
   return { x: w / 2, y: h / 2 + 8, s: scaleForWidth(w) }
 }
 
+/**
+ * 首屏取景：把整面墙的包围盒放进视口，四周留出工具栏与顶栏的安全边。
+ * 缩放有下限（0.55），只为保证文字可读；卡片再多也不会缩到看不清。
+ */
+export function fitToBounds(bounds, stageWidth, stageHeight, { pad = 72, min = 0.55, max = 1 } = {}) {
+  const w = Number(stageWidth) || 0
+  const h = Number(stageHeight) || 0
+  if (!(w > 0) || !(h > 0) || !bounds) return null
+  const bw = Math.max(1, Number(bounds.right) - Number(bounds.left))
+  const bh = Math.max(1, Number(bounds.bottom) - Number(bounds.top))
+  if (!Number.isFinite(bw) || !Number.isFinite(bh)) return null
+  const raw = Math.min((w - pad * 2) / bw, (h - pad * 2) / bh, max)
+  const s = Math.round(Math.min(max, Math.max(min, raw)) * 1000) / 1000
+  const cx = (Number(bounds.left) + Number(bounds.right)) / 2
+  const cy = (Number(bounds.top) + Number(bounds.bottom)) / 2
+  return { x: Math.round(w / 2 - cx * s), y: Math.round(h / 2 - cy * s), s }
+}
+
 /** 以屏幕点 (mx, my) 为锚点缩放，锚点下的世界坐标保持不动。 */
 export function zoomCamera(cam, factor, mx, my) {
   const from = Number.isFinite(cam?.s) && cam.s > 0 ? cam.s : 1

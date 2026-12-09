@@ -103,6 +103,7 @@ async function walk(dir, inBuild = false) {
     if (inBuild && !relative.slice('build/'.length).includes('/')) {
       if (name.endsWith('.png')) { staleFiles.push({ path: full, bytes, reason: '预览截图' }); continue }
       if (name.endsWith('-preview.js')) { staleFiles.push({ path: full, bytes, reason: '预览页打包' }); continue }
+      if (name === 'real-e2e.js') { staleFiles.push({ path: full, bytes, reason: 'e2e 打包' }); continue }
       if (name.startsWith('.live-dbg')) { staleFiles.push({ path: full, bytes, reason: '调试副本' }); continue }
     }
     if (dir === root && name.startsWith('client.js.bak-')) {
