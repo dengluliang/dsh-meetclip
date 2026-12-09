@@ -18,6 +18,7 @@
 - **验证**：`node --test tests/*.test.mjs` **413/413**（新增 `tests/link-batch.test.mjs` 3 条：计数口径、提交后留框行、预读排除）；`backend/tests/run-all.sh` **34 个文件全 PASS**（`test_link_video` 新增全重复/混合批次与预览 `existing` 两条）；`build/interaction-smoke.mjs`、`build/render-smoke.mjs`、`build/setup-smoke.mjs`、`build/config-journey-smoke.mjs`、`build/feishu-smoke.mjs` 均 PASS；无头 Chrome 核对 `build/batch-dedupe-preview-{mixed,all}.png`。
 - **真机接口**：队列空闲后重启 8321 后端（pid 26234 → 37064），对库里已有的微博链接再提交 → **HTTP 200**、`results[0]` 带 `duplicate/skipped` 与 `existing.id=bc53823326d7`、`summary.skipped=1`，`/api/home` 记录总数保持 **70**（不再 400，也不新建记录、不占批次号）；同一 URL 调 `/api/link-videos/preview` → `existing.status=done`（0.8s）；带 `batch_id` 往已有批次追加同一链接同样 200/`skipped`，批次成员数保持 6、`total` 不变。
 - **部署**：`client.js`、`client.settings.js`、`backend/app/database.py`、`backend/app/routes/link_videos.py`、`src/host/tools.js` 已同步到 `~/.dsh/profiles/desktop/node_modules/@meetclip/dsh-meetclip`，逐文件 SHA-256 一致；改前备份 `~/.dsh/meetclip/backups/dsh-meetclip-pre-dedupe-20261209-104923.tgz`。刷新 DSH 页面即加载新前端；Agent 工具结果里的 `summary` 随 DSH 重启生效。
+- **发布**：已发布 GitHub Release [v0.9.28](https://github.com/dengluliang/dsh-meetclip/releases/tag/v0.9.28)（release id **474687526**、tag 指向提交 `91eb24e`、3 个资产；安装包 791,542 B、sha256 `e217a46f…92e51`，包内 `client.js` sha256 `e9cdea9a…a898` 与工作区一致，`latest.json` feed 已核对）。
 
 ## 0.9.27 前端尺度收口：字号/间距/层级 token 化、界面只留中文、设置面板按需加载
 
