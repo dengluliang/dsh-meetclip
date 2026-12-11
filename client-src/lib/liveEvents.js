@@ -24,3 +24,29 @@ export function motionOf(payload) {
   const threshold = Number(payload.threshold)
   return { score, threshold: Number.isFinite(threshold) && threshold > 0 ? threshold : null }
 }
+
+/**
+ * live_media 事件：首个 HLS 分片 / 预览图落盘时后端只推一次，带的是可直接挂
+ * 播放器的相对路径。它属于「数据」而不是「指示器」：前端打补丁即可，不重拉快照。
+ */
+export function liveMediaOf(payload) {
+  if (payload?.kind !== 'live_media') return null
+  const pick = (value) => (typeof value === 'string' && value.trim() ? value.trim() : '')
+  const hls = pick(payload.hls)
+  const preview = pick(payload.preview)
+  if (!hls && !preview) return null
+  return { hls, preview }
+}
+
+/**
+ * 把 live_media 事件或 /live-media 探活结果并进详情：只补采集中的记录，
+ * 空值不覆盖已有路径；没有变化时原对象返回，避免每秒一次的无谓重绘。
+ */
+export function withLiveMedia(detail, media) {
+  if (!detail?.recording || !media || media.recording === false) return detail
+  const hls = media.hls || detail.live_hls_path || null
+  const preview = media.preview || detail.live_preview_path || null
+  if (hls === (detail.live_hls_path || null) &&
+      preview === (detail.live_preview_path || null)) return detail
+  return { ...detail, live_hls_path: hls, live_preview_path: preview }
+}

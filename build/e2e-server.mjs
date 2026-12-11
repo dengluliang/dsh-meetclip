@@ -60,7 +60,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
       res.end(JSON.stringify({
         ok: true,
-        version: '0.9.28',
+        version: '0.9.29',
         backend: {
           state: 'running', phase: 'ready', mode: 'managed', port: 8321, pid: backendPid,
           lastError: '', tokenPresent: true, version: 3, restarts: 0

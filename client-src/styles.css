@@ -2857,16 +2857,26 @@ body.mc-pack-reordering * { cursor: grabbing !important; }
 .mc-player-rate:hover select { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 .mc-player-rate:focus-within select { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
 
-/* 音量：图标 + 短细滑杆，和上方的时间轴明确区分。 */
+/* 音量：喇叭按钮 + 短细滑杆，和上方的时间轴明确区分。 */
 .mc-player-volume {
   display: inline-flex; align-items: center; gap: var(--mc-sp-1);
-  height: 28px; padding: 0 var(--mc-sp-2) 0 var(--mc-sp-1);
-  border-radius: 8px;
+  height: 28px; padding: 0 var(--mc-sp-1) 0 0;
   color: var(--dsw-alias-label-secondary);
+  flex: 0 0 auto;
+}
+.mc-player-volume:hover { color: var(--dsw-alias-label-primary); }
+.mc-player-volume svg { flex: 0 0 auto; }
+/* 喇叭本身就是按钮：点一下静音，再点一下恢复上一次的音量。 */
+.mc-player-mute {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; padding: 0;
+  border: 0; border-radius: 7px;
+  background: transparent;
+  color: inherit;
   cursor: pointer; flex: 0 0 auto;
 }
-.mc-player-volume:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
-.mc-player-volume svg { flex: 0 0 auto; }
+.mc-player-mute:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.mc-player-mute:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
 .mc-player-volume input {
   appearance: none; -webkit-appearance: none;
   width: 60px; height: 14px; margin: 0;

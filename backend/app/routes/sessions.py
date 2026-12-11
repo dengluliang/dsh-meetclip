@@ -547,6 +547,25 @@ def get_session(sid: str):
     return sess
 
 
+@router.get("/api/sessions/{sid}/live-media")
+def get_live_media(sid: str):
+    """轻量探活：只回「播放列表/预览图是否可读」，不解析记录。
+
+    详情快照要读整条记录（长直播几百 KB），采集中的快照又只 25 秒兜底刷新一次；
+    前端等第一个 HLS 分片时用这个接口做 1 秒级补位，SSE 的 live_media 事件丢了
+    也不会退化成干等整份快照。文件是原子替换，看到即可挂播放器。
+    """
+    require_session(sid)
+    task = capture.get_task(sid)
+    capturing = bool(task and task.capturing)
+    d = session_dir(sid)
+    return {
+        "recording": capturing,
+        "hls": "live/index.m3u8" if capturing and (d / "live" / "index.m3u8").is_file() else None,
+        "preview": "preview.jpg" if capturing and (d / "preview.jpg").is_file() else None,
+    }
+
+
 # ---------------- 删除：移到废纸篓（可恢复） ----------------
 class TrashError(Exception):
     pass

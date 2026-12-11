@@ -7,6 +7,20 @@
 - 设置：**设置 → 会摘**
 - 后端是原 macOS 会摘的 fork，基线与改动见 [backend/UPSTREAM.md](backend/UPSTREAM.md)
 
+## 0.9.29 直播首帧提速、兜底探活与播放器静音
+
+发布日期：2026-12-11。
+
+- **现象**：开始采集直播后，详情页长时间停在「正在连接直播流…」；画面出现后，中央转圈一直不消失，看起来像一直在缓冲。
+- **首帧提速**：后端在 `live/index.m3u8` / `preview.jpg` 首次落盘时推一次 `live_media` SSE 事件（带相对路径，`capture.log` 记 `live_media_ready`）；前端收到后只补 `live_hls_path` / `live_preview_path`，不再等 25 秒一次的整份详情快照。实测「事件 → 播放器」167–235 ms，等待期约 1 秒就能垫出上一次画面。
+- **兜底探活**：新增轻量 `GET /api/sessions/{sid}/live-media`，只回 `{recording, hls, preview}`，实测 45 B / 3 ms（同一条记录的详情快照 243 KB / 13 ms）。前端在「采集中且还没有 HLS 路径」时每 1.2 秒探一次，事件丢失或后端未升级时不再干等 25 秒；老后端 404 只试一次就退回快照兜底。
+- **转圈修复**：`buffering` 改为按播放进度清——`currentTime` 前进就清，不再只依赖配对的 `playing`；`busy` 只在真正没画面（或重连中）时显示，暂停时不再压着圈。
+- **nativeHls 守卫**：Chromium 对 HLS MIME 也返回 `"maybe"`，旧逻辑因此永远不加载 hls.js、直接走原生 `<video src="…m3u8">`。现在先按 `MediaSource` 加载 hls.js，只有没有 MSE / 模块加载失败或不支持时才退回原生；`hlsError` 的错误层与「重试」按钮恢复可达（保留 video，重试不用重新挂载）。
+- **播放器音量**：喇叭改成独立按钮，点一下静音、再点恢复上一次音量；静音时滑杆归零，滑杆拖到 0 也算静音；静音只翻转 `muted`，不改元素音量，也不会暂停播放。
+- **验证**：`node build/live-player-e2e.mjs` **21/21** 项通过（另有 1 项 SKIP：HeadlessChrome 158 的 `requestFullscreen()` 抛 `TypeError`，全屏断言在有头 Chrome 才执行）；`node build/player-mute-e2e.mjs` **8/8**；`node --test tests/*.test.mjs` **418/418**；后端 `test_backend_reliability` **21 OK**、`test_live_reconnect` **17 OK**。
+- **部署**：`client.js`、`backend/app/capture.py`、`backend/app/routes/sessions.py` 已同步到安装副本（备份 `*.bak-20261210-192909` / `*.bak-20261211-092259`），本地引擎已重启（pid `3960 → 80068`），新路由实测在线。
+- **观察项**：e2e 用例 D 在直播播了几十秒后自动跟读会把 00:06 滚出转写视口导致点击落空，现已改为先暂停 + `scrollIntoView` 再点；强制走 hls.js 的 e2e 环境同时补了 `/meetclip/app/client-hls.js` 静态路由。
+
 ## 0.9.28 批量加入链接自动去重：预读即标记，提交兜底跳过
 
 发布日期：2026-12-09。

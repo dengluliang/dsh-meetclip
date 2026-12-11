@@ -39,6 +39,15 @@ await run(ffmpeg, [
 ])
 
 const pageEntry = `
+// 这段 e2e 强制走 hls.js：浏览器原生 HLS 不会刷新直播清单，播放会停在首个
+// 清单末尾（用例 D 的 12 秒就永远到不了）。组件里本来也写着「有 MSE 时一律
+// 走 hls.js」，这里把 canPlayType 的 maybe 抹掉，让 import 分支真的跑起来。
+if (!location.search.includes('nativeHls=1')) {
+  const nativeCanPlayType = HTMLMediaElement.prototype.canPlayType
+  HTMLMediaElement.prototype.canPlayType = function (type) {
+    return String(type).includes('mpegurl') ? '' : nativeCanPlayType.call(this, type)
+  }
+}
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { SessionDetail } from '../client-src/components/SessionDetail.jsx'
@@ -50,6 +59,9 @@ installStyles(css)
 
 const params = new URLSearchParams(location.search)
 const delay = Number(params.get('delay') || 0)
+const liveEventAt = Number(params.get('liveEvent') || 0)
+const sseOpen = Number(params.get('sse') || 0)
+const probeAt = Number(params.get('probe') || 0)
 const hlsAt = Date.now() + delay
 const rows = []
 for (let index = 0; index < 8; index += 1) {
@@ -71,9 +83,28 @@ const base = {
 function detail() {
   return { ...base, live_hls_path: Date.now() >= hlsAt ? 'live/index.m3u8' : null }
 }
-window.__calls = { detail: 0 }
+window.__calls = { detail: 0, liveEventAt: 0, probe: 0 }
+const bootAt = Date.now()
+if (probeAt > 0) window.__calls.probeReadyAt = bootAt + probeAt
 window.fetch = async (input) => {
   const target = String(input && input.url ? input.url : input)
+  // 轻量探活必须排在详情前面判断：它的 URL 也包含 /api/sessions/<sid>。
+  if (target.includes('/live-media')) {
+    window.__calls.probe += 1
+    const ready = probeAt > 0 && Date.now() >= bootAt + probeAt
+    if (ready && !window.__calls.probeSeenAt) {
+      window.__calls.probeSeenAt = Date.now()
+      window.__calls.detailAtReady = window.__calls.detail
+    }
+    return {
+      ok: true, status: 200,
+      text: async () => JSON.stringify({
+        recording: true,
+        hls: ready ? 'live/index.m3u8' : null,
+        preview: ready ? 'preview.jpg' : null
+      })
+    }
+  }
   if (target.includes('/api/sessions/${SID}')) {
     window.__calls.detail += 1
     return { ok: true, status: 200, text: async () => JSON.stringify(detail()) }
@@ -83,7 +114,30 @@ window.fetch = async (input) => {
   }
   return { ok: true, status: 200, text: async () => '{}' }
 }
-window.EventSource = class { constructor() { this.closed = false } close() { this.closed = true } }
+// 真 SSE 的替身：先报告连接成功（停止 3 秒轮询），再按脚本投递后端会推的
+// live_media 事件；delay 很大时详情里永远没有 live_hls_path，播放器只能靠事件挂上。
+window.EventSource = class {
+  constructor() {
+    this.closed = false
+    this.readyState = 1
+    const self = this
+    if (sseOpen) setTimeout(() => { if (!self.closed) self.onopen?.({}) }, 80)
+    if (liveEventAt) {
+      setTimeout(() => {
+        if (self.closed) return
+        window.__calls.liveEventAt = Date.now()
+        // 事件投递那一刻的详情请求数：之后若变多，就说明前端是靠重拉快照挂上的。
+        window.__calls.detailAtEvent = window.__calls.detail
+        self.onmessage?.({
+          data: JSON.stringify({ kind: 'live_media', hls: 'live/index.m3u8', preview: 'preview.jpg' })
+        })
+      }, liveEventAt)
+    }
+  }
+  close() { this.closed = true }
+  addEventListener() {}
+  removeEventListener() {}
+}
 
 const t = translator('zh-CN')
 createRoot(document.getElementById('root')).render(
@@ -183,6 +237,12 @@ const server = http.createServer((req, res) => {
   #root { height: 100vh; }
 </style></head>
 <body><div id="root"></div><script>${pageJs}</script></body></html>`)
+    return
+  }
+  if (url.pathname === '/meetclip/app/client-hls.js') {
+    // 播放器按 /meetclip/app/ 前缀动态 import hls.js，宿主没起时也得由测试服务器喂。
+    res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' })
+    fs.createReadStream(path.join(root, 'client-hls.js')).pipe(res)
     return
   }
   if (url.pathname.startsWith(`/meetclip/api/files/${SID}/live/`)) {
@@ -297,6 +357,7 @@ const VIDEO_STATE = `(() => {
     currentTime: +video.currentTime.toFixed(2), seekable: ranges,
     unmute: !!document.querySelector('.mc-media-unmute'),
     waiting: !!document.querySelector('.mc-media-waiting'),
+    spinner: !!document.querySelector('.mc-media-stage .mc-media-spinner'),
     pausedHint: !!document.querySelector('.mc-media-play-hint')
   }
 })()`
@@ -352,6 +413,70 @@ function check(name, ok, detail) {
     check('无手势时静音自动播放', !state.paused && state.muted === true, state)
     check('静音兜底有「开启声音」入口', state.unmute === true, { unmute: state.unmute })
     if (shots) await screenshot(page.cdp, path.join(here, 'live-player-muted.png'))
+  } finally { await page.close() }
+}
+
+// ---- 用例 F：live_media 事件直接挂播放器（不重拉详情）+ 分片边界不留转圈 ----
+{
+  const page = await openPage('delay=600000&liveEvent=1600&sse=1')
+  try {
+    // 详情始终不含 live_hls_path：播放器出现只可能来自 live_media 事件。
+    await waitFor(page.cdp, `!!document.querySelector('.mc-media-stage video')`, 8000, 'live_media 事件后就地挂上播放器')
+    const calls = await page.cdp.eval(`({
+      detail: window.__calls.detail,
+      atEvent: window.__calls.detailAtEvent,
+      sinceEvent: Date.now() - (window.__calls.liveEventAt || 0)
+    })`)
+    const sinceEvent = calls.sinceEvent
+    check('live_media 事件直接补路径，不重拉详情快照', calls.detail === calls.atEvent, calls)
+    check('事件到播放器 ≤ 1.5 秒', sinceEvent > 0 && sinceEvent <= 1500, { sinceEvent })
+    await waitFor(page.cdp, `(() => { const v = document.querySelector('.mc-media-stage video'); return v && !v.paused })()`, 25000, '事件挂上的直播流自己播起来')
+    await sleep(800)
+    const playing = await page.cdp.eval(VIDEO_STATE)
+    check('开播后没有常驻转圈', playing.spinner === false, playing)
+    // 分片边界只来一个 waiting、没有配对的 playing：画面仍在走，转圈必须自己消失。
+    await page.cdp.eval(`document.querySelector('.mc-media-stage video').dispatchEvent(new Event('waiting'))`)
+    await sleep(1500)
+    const settled = await page.cdp.eval(VIDEO_STATE)
+    check('只剩 waiting 时转圈 1.5 秒内消失', settled.spinner === false, settled)
+    check('这 1.5 秒里画面确实在走（不是真卡住）', settled.paused === false && settled.currentTime > playing.currentTime, {
+      before: playing.currentTime, after: settled.currentTime
+    })
+    if (shots) await screenshot(page.cdp, path.join(here, 'live-player-event.png'))
+  } finally { await page.close() }
+}
+
+// ---- 用例 G：浏览器声称能原生播 HLS 时也必须走 hls.js ----
+{
+  // 不覆盖 canPlayType：真 Chrome 158 对 HLS MIME 返回 "maybe"。修复前这里会
+  // 完全不加载 hls.js，直接原生 <video src=m3u8>；现在仍应走 MSE + hls.js。
+  const page = await openPage('delay=0&nativeHls=1')
+  try {
+    await waitFor(page.cdp, `!!document.querySelector('.mc-media-stage[data-player="hls"] video')`, 25000, '原生 HLS 环境下仍走 hls.js')
+    await waitFor(page.cdp, `(() => { const v = document.querySelector('.mc-media-stage video'); return v && !v.paused })()`, 25000, 'hls.js 路径自动播放')
+    const state = await page.cdp.eval(VIDEO_STATE)
+    const engine = await page.cdp.eval(`document.querySelector('.mc-media-stage')?.dataset.player || ''`)
+    check('原生 HLS 环境（canPlayType=maybe）也走 hls.js', engine === 'hls' && !state.paused, { engine, ...state })
+  } finally { await page.close() }
+}
+
+// ---- 用例 H：live_media 事件丢失时，1.2 秒轻量探活补位 ----
+{
+  const page = await openPage('delay=600000&probe=1500&sse=1')
+  try {
+    await waitFor(page.cdp, `!!document.querySelector('.mc-media-stage video')`, 8000, '没有 live_media 事件，靠探活挂上播放器')
+    const calls = await page.cdp.eval(`({
+      probe: window.__calls.probe,
+      detail: window.__calls.detail,
+      readyAt: window.__calls.probeReadyAt || 0,
+      seenAt: window.__calls.probeSeenAt || 0,
+      detailAtReady: window.__calls.detailAtReady,
+      sinceReady: Date.now() - (window.__calls.probeReadyAt || 0)
+    })`)
+    check('事件丢失也能在 1 个探活周期内挂上播放器', calls.probe >= 2 && calls.sinceReady <= 2000, calls)
+    check('探活不重拉整份详情快照', calls.detail === calls.detailAtReady, calls)
+    await waitFor(page.cdp, `(() => { const v = document.querySelector('.mc-media-stage video'); return v && !v.paused })()`, 25000, '探活挂上的直播流自动播放')
+    if (shots) await screenshot(page.cdp, path.join(here, 'live-player-probe.png'))
   } finally { await page.close() }
 }
 
@@ -473,6 +598,17 @@ function check(name, ok, detail) {
   const page = await openPage('delay=0')
   try {
     await waitFor(page.cdp, `(() => { const v = document.querySelector('.mc-media-stage video'); return v && v.currentTime > 12 })()`, 40000, '直播播到 12 秒之后')
+    // 直播播了几十秒后自动跟读会把 00:06 滚出转写视口，点过去只会落在别处：
+    // 先暂停（停掉跟随滚动），把目标行滚回中间再点。
+    const playButton = await page.cdp.eval(`(() => {
+      const button = document.querySelector('.mc-player-play')
+      if (!button) return null
+      const box = button.getBoundingClientRect()
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+    })()`)
+    if (playButton) { await page.cdp.click(playButton.x, playButton.y); await sleep(250) }
+    await page.cdp.eval(`document.querySelectorAll('.mc-tr')[1]?.scrollIntoView({ block: 'center' })`)
+    await sleep(250)
     const row = await rowCenter(page.cdp, 1)   // 6 秒
     const clickedAt = Date.now()
     const before = await page.cdp.eval(VIDEO_STATE)
@@ -499,7 +635,13 @@ function check(name, ok, detail) {
       const box = button.getBoundingClientRect()
       return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
     })()`)
-    if (full) {
+    if (!full) {
+      check('直播播放器有全屏按钮', false, {})
+    } else if (await page.cdp.eval(`/HeadlessChrome/.test(navigator.userAgent)`)) {
+      // HeadlessChrome 的 requestFullscreen() 直接抛 TypeError（实测 158.0.8127），
+      // 全屏铺满只能在有窗口的 Chrome 里验；这里显式跳过而不是假装通过。
+      console.log('SKIP · 全屏后视频仍铺满且播放条在 · HeadlessChrome 不支持 requestFullscreen')
+    } else {
       await page.cdp.click(full.x, full.y)
       await sleep(700)
       const layout = await page.cdp.eval(`(() => ({
@@ -508,8 +650,6 @@ function check(name, ok, detail) {
         bar: !!document.querySelector('.mc-player-bar')
       }))()`)
       check('全屏后视频仍铺满且播放条在', layout.fullscreen && layout.height > 200 && layout.bar, layout)
-    } else {
-      check('直播播放器有全屏按钮', false, {})
     }
   } finally { await page.close() }
 }

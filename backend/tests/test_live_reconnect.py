@@ -7,6 +7,7 @@
 不访问网络：取流/开播状态全部替换成假实现；媒体用 ffmpeg 现场生成的 1 秒小片段。
 """
 import importlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -90,6 +91,43 @@ class LiveReconnectTests(unittest.TestCase):
         url = "https://x.bilivideo.com/live.flv?expires=1795599218&len=0&sig=abc"
         self.assertEqual(self.capture._url_expiry(url), 1795599218.0)
         self.assertIsNone(self.capture._url_expiry("https://x.bilivideo.com/live.flv"))
+
+    # ---------- 首个分片/预览图就绪事件 ----------
+    def test_live_media_event_fires_once_per_file(self):
+        """HLS 分片与预览图各就绪一次；之后每秒巡检不能重复刷事件。"""
+        task, d = self.new_task()
+        events = []
+        with patch.object(task, "emit", side_effect=lambda kind, **kw: events.append({"kind": kind, **kw})):
+            (d / "live").mkdir(parents=True, exist_ok=True)
+            (d / "live" / "index.m3u8").write_text("#EXTM3U\n", encoding="utf-8")
+            task._announce_live_media()
+            task._announce_live_media()
+            self.assertEqual(len(events), 1, "同一份播放列表只该通知一次")
+            self.assertEqual(events[0]["kind"], "live_media")
+            self.assertEqual(events[0]["hls"], "live/index.m3u8")
+            self.assertIsNone(events[0]["preview"])
+
+            (d / "preview.jpg").write_bytes(b"jpeg")
+            task._announce_live_media()
+            task._announce_live_media()
+            self.assertEqual(len(events), 2)
+            self.assertEqual(events[1]["hls"], "live/index.m3u8")
+            self.assertEqual(events[1]["preview"], "preview.jpg")
+
+        rows = [json.loads(line) for line in (d / "capture.log").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([row["event"] for row in rows], ["live_media_ready", "live_media_ready"])
+        self.assertEqual([(row["hls"], row["preview"]) for row in rows], [(True, False), (True, True)])
+
+    def test_live_media_event_skips_non_recording_task(self):
+        task, d = self.new_task()
+        task.capturing = False
+        (d / "live").mkdir(parents=True, exist_ok=True)
+        (d / "live" / "index.m3u8").write_text("#EXTM3U\n", encoding="utf-8")
+        (d / "preview.jpg").write_bytes(b"jpeg")
+        events = []
+        with patch.object(task, "emit", side_effect=lambda kind, **kw: events.append(kind)):
+            task._announce_live_media()
+        self.assertEqual(events, [])
 
     # ---------- 重连决策 ----------
     def test_stream_live_status(self):

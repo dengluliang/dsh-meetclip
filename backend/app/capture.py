@@ -384,6 +384,10 @@ class CaptureTask:
         self._event_log = []
         self._event_warnings = []
         self._event_status = ""
+        # 首个 HLS 分片/预览图落盘后只推一次 live_media：前端才能立刻挂播放器，
+        # 不必等 25 秒一次的详情快照兜底刷新。
+        self._live_media_sent = {"hls": False, "preview": False}
+        self._live_media_lock = threading.Lock()
         self.thread = None
         self.capturing = not transcribe_only
         self.media_time = 0.0
@@ -464,6 +468,33 @@ class CaptureTask:
         if key not in self._warned:
             self._warned.add(key)
             self.emit("warn", text=text)
+
+    def _announce_live_media(self):
+        """首个 HLS 分片 / 预览图落盘时推一次 live_media（每条记录只推一次）。
+
+        前端只从整份详情快照里读 live_hls_path / live_preview_path，而采集中的快照
+        是 25 秒一次的兜底刷新：不推这条事件，播放器最长要等 25 秒才挂上，等待期间
+        连上一次的画面都垫不上。文件被原子替换，看到即完整，可以放心挂播放器。
+        """
+        if not self.capturing:
+            return
+        d = session_dir(self.sid)
+        ready = {
+            "hls": (d / "live" / "index.m3u8").is_file(),
+            "preview": (d / "preview.jpg").is_file(),
+        }
+        with self._live_media_lock:
+            fresh = [key for key, ok in ready.items() if ok and not self._live_media_sent[key]]
+            if not fresh:
+                return
+            for key in fresh:
+                self._live_media_sent[key] = True
+            hls = self._live_media_sent["hls"]
+            preview = self._live_media_sent["preview"]
+        self._log("live_media_ready", hls=hls, preview=preview)
+        self.emit("live_media",
+                  hls="live/index.m3u8" if hls else None,
+                  preview="preview.jpg" if preview else None)
 
     def _log(self, event, **fields):
         """每条记录一份采集日志（JSONL）：断流原因、分段、ffmpeg 退出码都留痕。"""
@@ -1116,6 +1147,7 @@ class CaptureTask:
             time.sleep(1)
             if live:
                 self._check_disk(out_path)
+                self._announce_live_media()
                 size = out_path.stat().st_size if out_path.exists() else 0
                 if size != last_size:
                     last_size = size
@@ -1288,6 +1320,9 @@ class CaptureTask:
                 self.warn_once("frame", f"截图处理异常：{e}")
 
     def _on_frame(self, rgb, ts):
+        # 分片落盘与画面帧同一路推进：每帧顺带探一次（2fps），把「可播」通知压到
+        # 关键帧写完后的半秒内，而不是等下一秒的管道巡检。
+        self._announce_live_media()
         self._track_bars(rgb)
         small = _gray_small(rgb)
         prev = self._prev
@@ -1500,6 +1535,7 @@ class CaptureTask:
             img.thumbnail((480, 480))
             img.save(tmp, "JPEG", quality=70)
             os.replace(tmp, d / "preview.jpg")
+            self._announce_live_media()
         except Exception:
             pass
 

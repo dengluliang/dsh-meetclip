@@ -1,3 +1,47 @@
+## 直播首帧慢 + 播放中转圈（2026-12-11，0.9.29）
+
+### 现象
+
+- 开始采集直播后，详情页长时间停在「正在连接直播流…」。后端约 2 秒就写出了 `live/index.m3u8`（实测关键帧间隔 2.04s、分片 2.000s、`#EXT-X-TARGETDURATION:4`）。
+- 画面出现后，播放器中央的转圈一直不消失：截图里的 00:20 画面上仍压着 spinner，底部并没有「直播流中断，正在重连…」。
+
+### 根因
+
+- 播放器挂载只认详情快照里的 `live_hls_path`（`backend/app/routes/sessions.py` 按文件是否存在现算），而采集中的快照只有 **25 秒**一次的兜底刷新（`SessionDetail.jsx`：`eventsConnected ? 25_000 : 3000`）。`progress` / `screenshot` / `transcript_partial` 这些增量事件都不带该字段。实测：00:18 仍无播放器，等挂上时 hls.js 已从头取到 `seg_00009`（约 22 秒媒体），中间没有任何详情请求。
+- 转圈来自 `busy = buffering || (connecting && !hlsError)`。`buffering` 只由 `waiting` / `stalled` / `seeking` 置真、只由 `playing` / `seeked` / `canplay` 置假；直播分片边界常只来一个 `waiting` 而没有配对的 `playing`，圈就永久压在正在播的画面上。底部没有重连提示，可排除 `connecting`。
+
+### 改动
+
+- 后端 `CaptureTask._announce_live_media()`：`live/index.m3u8` / `preview.jpg` 首次落盘时推一次 `live_media` 事件（带 `hls` / `preview` 相对路径；文件是原子替换，看到即完整），并在 `capture.log` 记 `live_media_ready` 便于核对首帧。调用点：`_on_frame`（2fps）、`_pipeline` 每秒巡检、`_write_preview` 成功后；帧线程与管道线程都会调，加锁保证每条记录只推一次。
+- 前端：`liveEvents.liveMediaOf()` 归一化事件；`SessionDetail` 收到后只打补丁 `live_hls_path` / `live_preview_path`，**不重拉快照**（25 秒兜底与 SSE 游标补发都不变）。占位图因此能在约 1 秒垫出上一次画面。
+- 转圈：`onTimeUpdate` 里 `currentTime` 前进即清 `buffering`（顺带清 `connecting`，重连期间没有新帧不会误清）；`busy` 改为 `!hlsError && (connecting || (buffering && !paused))`。真断流时时间不动，圈照常显示。
+
+### 自动化验证
+
+- `node build/live-player-e2e.mjs` → **18/18 通过**（1 项 SKIP：HeadlessChrome 158 的 `requestFullscreen()` 实测抛 `TypeError`，全屏铺满只能在有窗口的 Chrome 里验）。
+  - 新增用例 F：详情永远不含 `live_hls_path`，只投递一条 `live_media` 事件 → 播放器 **167ms** 出现并自动播放；`window.__calls.detail` 在事件前后不变（`detail:2, atEvent:2`），证明没有重拉快照。
+  - 新增分片边界用例：播放中手动派发一个 `waiting`（没有配对 `playing`），1.5 秒后 `.mc-media-spinner` 必须消失，且这段时间 `currentTime` 仍在前进。
+  - 对照实验（证明用例真能抓到旧 bug）：把 `if (buffering) setBuffering(false)` 去掉再跑 → `FAIL · 只剩 waiting 时转圈 1.5 秒内消失 · spinner:true, currentTime 2.11`（画面在走、圈还在），**17/18**；恢复后 **18/18**。
+  - 顺带修两个 e2e 环境问题：① 用例 D 在直播播了几十秒后，自动跟读会把 00:06 滚出转写视口导致点击落空，现在先暂停 + `scrollIntoView` 再点；② 原生 HLS 不刷新直播清单，D 的 12 秒永远跑不到，e2e 改为强制走 hls.js（补上 `/meetclip/app/client-hls.js` 静态路由）——这正是组件注释里「有 MSE 时一律走 hls.js」的既定路径。
+- `node --test tests/*.test.mjs` → **416/416**（新增 `liveMediaOf` 的空值/脏字段/非 `live_media` 断言）。
+- 后端 `backend/tests/test_live_reconnect.py` → **17 OK**（新增 2 项：HLS 与预览图各只通知一次且字段正确、非采集任务不发；`capture.log` 只出现两条 `live_media_ready`）。
+
+### 第二轮：兜底探活 + 修正 nativeHls 守卫（2026-12-10）
+
+- **25 秒兜底前面补一层 1.2 秒轻量探活**：新增 `GET /api/sessions/{sid}/live-media`，只回 `{recording, hls, preview}`，不解析转写/截图（实测 **45 B / 3 ms**，同一条记录的详情快照是 **243,364 B / 13 ms**）。前端在「采集中且还没有 `live_hls_path`」时每 1.2 秒探一次，拿到路径就停；老后端没有该路由（404）时只试一次就退回 25 秒整份快照，且不刷错误提示。SSE 的 `live_media` 事件丢了也不会干等。
+- **修正 nativeHls 守卫**：原逻辑 `if (!live || !hls || nativeHls || …) return` 会让 `canPlayType` 返回 `"maybe"` 的 Chromium（DSH 内置 Chromium、Chrome 158 都如此）**永远不加载 hls.js**——`mse` 只有加载后才可能为 true，于是永远走原生 `<video src=m3u8>`，与注释「有 MSE 一律走 hls.js」相反。现在先按 `MediaSource` 存在加载 hls.js，只有「没有 MSE」或「模块加载失败 / 加载成功但不支持」时才退回原生。顺带让 `videoLive` 不再被 `hlsError` 挡掉：错误层（重试按钮）因此真的能显示，video 元素保留，重试不用重新挂载。
+- 验证：`node build/live-player-e2e.mjs` → **21/21**（新增 2 个用例）：
+  - 用例 G：不覆盖 `canPlayType`，真 Chrome 158 返回 `"maybe"` → 播放器 `data-player="hls"` 且自动播放（修复前这里会挂原生 `<video>`）。
+  - 用例 H：详情永远不含 `live_hls_path`，也不投递 `live_media`；探活接口 1.5 秒后才就绪 → 2.6 秒挂上播放器（就绪 → 播放器 **1104ms**，即 1 个探活周期），`window.__calls.detail` 前后都是 2（**没有重拉详情快照**）。
+- `node --test tests/*.test.mjs` → **418/418**（新增 `withLiveMedia` 的 4 组断言：空值不覆盖、无变化返回原对象、已结束记录不动）。
+- 后端 `backend/tests/test_backend_reliability.py` → **21 OK**（新增 `/live-media` 用例：无采集任务、只有播放列表、播放列表+预览图、未知记录 404；断言响应只含三个字段）。
+
+### 安装与真机
+
+- `client.js`、`backend/app/capture.py`、`backend/app/routes/sessions.py` 已同步到安装副本 `~/.dsh/profiles/desktop/node_modules/@meetclip/dsh-meetclip`（逐文件 md5 一致，改前备份 `*.bak-20261210-192909` / `*.bak-20261211-092259`）。
+- 本地引擎已重启（pid `3960 → 80068`，无进行中的采集/转写时操作），新路由已在线：`GET /api/sessions/35d304d88346/live-media` → `200 {"recording":false,"hls":null,"preview":null}`；未知记录 `404`；同记录详情仍 `200`。刷新 DSH 页面后前端加载新 `client.js`。
+- 真机核对口径：新开一场直播，`capture.log` 的 `live_media_ready` 时间戳应比旧的 25 秒链路早约 20 秒，前端 SSE / 1.2 秒探活任一路径收到后约 0.2 秒挂播放器。自动化已覆盖两条路径，真机首帧时间等下一场直播补。
+
 ## 首页链接卡片删除与卡包全部删除（2026-12-09）
 
 ### 需求与改动

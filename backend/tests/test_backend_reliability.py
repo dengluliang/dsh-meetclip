@@ -281,6 +281,37 @@ class BackendReliabilityTests(unittest.TestCase):
         self.assertEqual((row["transcripts"], row["marks"], row["screenshots"]), (3, 1, 2))
         self.assertNotIn("meta", row)
 
+    def test_live_media_probe_only_reads_two_files(self):
+        """等首个分片时的轻量探活：只回 hls/preview，不解析转写/截图。"""
+        sid = self.new_session(kind="live", status="recording")
+        d = self.database.session_dir(sid)
+        url = f"/api/sessions/{sid}/live-media"
+
+        # 没有采集任务：recording=false，不误报文件存在。
+        with patch.object(self.sessions.capture, "get_task", return_value=None):
+            idle = self.client.get(url).json()
+        self.assertEqual(idle, {"recording": False, "hls": None, "preview": None})
+
+        task = type("FakeTask", (), {"capturing": True})()
+        (d / "live").mkdir(parents=True, exist_ok=True)
+        (d / "live" / "index.m3u8").write_text("#EXTM3U\n", encoding="utf-8")
+        with patch.object(self.sessions.capture, "get_task", return_value=task):
+            first = self.client.get(url).json()
+        self.assertTrue(first["recording"])
+        self.assertEqual(first["hls"], "live/index.m3u8")
+        self.assertIsNone(first["preview"])
+
+        (d / "preview.jpg").write_bytes(b"jpeg")
+        with patch.object(self.sessions.capture, "get_task", return_value=task):
+            second = self.client.get(url).json()
+        self.assertTrue(second["recording"])
+        self.assertEqual((second["hls"], second["preview"]), ("live/index.m3u8", "preview.jpg"))
+        # 轻量：响应里不能夹带转写/截图等整份记录字段。
+        self.assertEqual(set(second), {"recording", "hls", "preview"})
+        self.assertLess(len(json.dumps(second)), 160)
+
+        self.assertEqual(self.client.get("/api/sessions/not-a-record/live-media").status_code, 404)
+
     def test_scheduler_is_exclusive(self):
         first, second = self.new_session(), self.new_session()
         self.assertTrue(self.scheduler.try_reserve(first))

@@ -1,13 +1,13 @@
 import {
   cancelLink, cancelSession,
   appSettings, deleteSession, duplicateSession, exportFormatUrl, exportMarkdown, exportZipUrl, fileUrl,
-  getSession, keepGoing,
+  getSession, getLiveMedia, keepGoing,
   saveAppSettings,
   renameSession, retranscribeSession, retryLink,
   reconnectSession, resumeSession,
   revealRecord, saveRecordNotes, searchRecord, startSession, stopSession
 } from '../lib/api.js'
-import { motionOf, shouldReloadForEvent } from '../lib/liveEvents.js'
+import { motionOf, liveMediaOf, shouldReloadForEvent, withLiveMedia } from '../lib/liveEvents.js'
 import { createReloadGate } from '../lib/reload-gate.js'
 import { patchTranscriptOverlay, preserveTranscriptIdentity, reconcileTranscriptOverlay } from '../lib/format.js'
 import { ScreenCaptureDialog } from './ScreenCaptureDialog.jsx'
@@ -234,6 +234,31 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     return () => clearInterval(timer)
   }, [active, eventsConnected, load])
 
+  // 首个分片的轻量兜底：SSE 的 live_media 事件丢了、或后端还没升级（404）时，
+  // 别退化成干等 25 秒的整份快照。只探「两个文件在不在」，请求几百字节。
+  React.useEffect(() => {
+    if (!active || !detail?.recording || detail?.live_hls_path) return undefined
+    let cancelled = false
+    let inFlight = false
+    const probe = async () => {
+      if (cancelled || inFlight) return
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+      inFlight = true
+      try {
+        const media = await getLiveMedia(sessionId)
+        if (!cancelled) setDetail((prev) => withLiveMedia(prev, media))
+      } catch (failure) {
+        // 老后端没有这个路由：停掉探活，退回 25 秒整份快照（且不刷错误提示）。
+        if (failure?.status === 404) cancelled = true
+      } finally {
+        inFlight = false
+      }
+    }
+    probe()
+    const timer = setInterval(probe, 1200)
+    return () => { cancelled = true; clearInterval(timer) }
+  }, [active, sessionId, detail?.recording, detail?.live_hls_path])
+
   // 纪要终稿可能在记录已经结束后才写完；等它时继续轮询详情，完成后再谈一次笔记更新。
   React.useEffect(() => {
     if (!minutesPending) return undefined
@@ -308,6 +333,13 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
           ...prev,
           live: { ...prev.live, live_media_time: payload.media_time }
         } : prev)
+        return
+      }
+      const liveMedia = liveMediaOf(payload)
+      if (liveMedia) {
+        // 首个分片/预览图已落盘：只补路径，播放器立刻能挂上；重拉整份快照既慢又贵，
+        // 25 秒一次的兜底刷新继续留给真正的内容变化。
+        setDetail((prev) => withLiveMedia(prev, liveMedia))
         return
       }
       if (payload?.kind === 'phase') {
@@ -1998,8 +2030,10 @@ function PlayerBar({
   compact = false, onExpand = null, onToggle = null
 }) {
   const [state, setState] = React.useState({
-    time: 0, duration: 0, paused: true, volume: 1, rate: 1, seekStart: 0, seekEnd: 0
+    time: 0, duration: 0, paused: true, volume: 1, muted: false, rate: 1, seekStart: 0, seekEnd: 0
   })
+  // 静音时不动元素音量，只翻转 muted；恢复时原样还回去。
+  const lastVolumeRef = React.useRef(1)
   React.useEffect(() => {
     const media = mediaRef.current
     if (!media) return undefined
@@ -2017,11 +2051,16 @@ function PlayerBar({
         seekStart = 0
         seekEnd = media.duration
       }
+      const volume = Number(media.volume ?? 1)
+      const muted = Boolean(media.muted)
+      // 记住最近一次“真的有声音”的音量：静音只翻转 muted，恢复时不用猜该回到多少。
+      if (!muted && volume > 0.001) lastVolumeRef.current = volume
       setState({
         time: Number(media.currentTime) || 0,
         duration: Number.isFinite(media.duration) && media.duration > 0 ? media.duration : 0,
         paused: Boolean(media.paused),
-        volume: Number(media.volume ?? 1),
+        volume,
+        muted,
         rate: Number(media.playbackRate) || 1,
         seekStart,
         seekEnd
@@ -2040,6 +2079,31 @@ function PlayerBar({
   const spanStart = live ? state.seekStart : 0
   const timed = state.duration > 0
   const volume = Math.max(0, Math.min(1, Number(state.volume) || 0))
+  const muted = state.muted || volume <= 0.001
+  // 静音时滑杆归零（和喇叭图标一致）；拖动滑杆本身也会解除静音。
+  const sliderVolume = muted ? 0 : volume
+  function toggleMute() {
+    const media = mediaRef.current
+    if (!media) return
+    const current = Math.max(0, Math.min(1, Number(media.volume) || 0))
+    if (media.muted || current <= 0.001) {
+      media.muted = false
+      if (current <= 0.001) {
+        const restore = lastVolumeRef.current > 0.001 ? lastVolumeRef.current : 1
+        media.volume = restore
+      }
+    } else {
+      media.muted = true
+    }
+  }
+  function setVolume(next) {
+    const media = mediaRef.current
+    if (!media) return
+    const value = Math.max(0, Math.min(1, Number(next) || 0))
+    media.muted = false
+    media.volume = value
+    if (value > 0.001) lastVolumeRef.current = value
+  }
   function toggle() {
     const media = mediaRef.current
     if (!media) return
@@ -2108,13 +2172,17 @@ function PlayerBar({
             </select>
           </span>
         )}
-        <label className="mc-player-volume" title={`音量 ${Math.round(volume * 100)}%`}>
-          <VolumeGlyph muted={volume <= 0.001} />
-          <input type="range" min="0" max="1" step="0.05" value={volume}
-            style={{ '--mc-volume-fill': `${volume * 100}%` }}
-            onChange={(event) => { if (mediaRef.current) mediaRef.current.volume = Number(event.target.value) }}
-            aria-label="音量" />
-        </label>
+        <div className="mc-player-volume">
+          <button type="button" className="mc-player-mute" onClick={toggleMute}
+            aria-label="静音" aria-pressed={muted}
+            title={muted ? '开启声音' : '静音'}>
+            <VolumeGlyph muted={muted} />
+          </button>
+          <input type="range" min="0" max="1" step="0.05" value={sliderVolume}
+            style={{ '--mc-volume-fill': `${sliderVolume * 100}%` }}
+            onChange={(event) => setVolume(event.target.value)}
+            aria-label="音量" title={`音量 ${Math.round(sliderVolume * 100)}%`} />
+        </div>
         {compact ? (
           <button type="button" className="mc-button mc-button-small mc-player-expand" onClick={onExpand}
             title="回到内容页查看视频和转写">内容页</button>
@@ -2153,8 +2221,11 @@ function MediaPane({
   })
   // Chromium 对 HLS MIME 也返回 "maybe"（实际只能放 MP4 分片），不能只凭 canPlayType
   // 就跳过 hls.js：有 MediaSource 时一律走 hls.js，只有没有 MSE 的 Safari/AVPlayer 才用原生 HLS。
+  // 所以 canPlayType 只作为「最后能不能退回原生」的许可，真正的开关先看 MSE。
+  const [hlsModule, setHlsModule] = React.useState('idle')   // idle | loading | ready | failed
+  const canUseMse = typeof MediaSource !== 'undefined'
   const mse = (() => { try { return Boolean(Hls?.isSupported()) } catch { return false } })()
-  const nativeMode = nativeHls && !mse
+  const nativeMode = nativeHls && !mse && (!canUseMse || hlsModule === 'failed' || hlsModule === 'ready')
   const [hlsError, setHlsError] = React.useState('')
   const [hlsGeneration, setHlsGeneration] = React.useState(0)
   const [connecting, setConnecting] = React.useState(false)
@@ -2162,26 +2233,33 @@ function MediaPane({
   const [paused, setPaused] = React.useState(true)
   const [buffering, setBuffering] = React.useState(false)
   const userPausedRef = React.useRef(false)
+  const lastMediaTimeRef = React.useRef(-1)
   const view = detail || summary || {}
   const live = Boolean(detail?.recording)
   const hls = detail?.live_hls_path
   const mediaPath = detail?.media_path
   const previewPath = detail?.live_preview_path
   const isAudio = detail?.has_video === false
-  const supported = mse || nativeMode
-  // 出错时也保留 video 元素：时间戳跳转仍可用，重试时不用重新挂载。
-  const videoLive = live && Boolean(hls) && supported && !hlsError
+  const supported = mse || nativeMode || canUseMse
+  // 出错时也保留 video 元素：时间戳跳转仍可用，重试时不用重新挂载（错误层盖在画面上）。
+  const videoLive = live && Boolean(hls) && (mse || nativeMode)
 
   React.useEffect(() => {
-    if (!live || !hls || nativeHls || typeof MediaSource === 'undefined') return undefined
+    if (!live || !hls || !canUseMse || Hls) return undefined
     let cancelled = false
+    setHlsModule('loading')
     import(HLS_MODULE_URL).then((module) => {
-      if (!cancelled) setHls(() => module.default)
+      if (cancelled) return
+      setHlsModule('ready')
+      setHls(() => module.default)
     }).catch(() => {
-      if (!cancelled) setHlsError('failed')
+      if (cancelled) return
+      setHlsModule('failed')
+      // 没有 MSE 的 Safari/AVPlayer 本来就该走原生 HLS；有 MSE 却加载不到模块才算失败。
+      if (!nativeHls) setHlsError('failed')
     })
     return () => { cancelled = true }
-  }, [live, hls, nativeHls])
+  }, [live, hls, nativeHls, canUseMse, Hls])
 
   // 直播边播边缓冲：分片/播放列表偶发失败很常见，不要一错就退回静态图；
   // 按次数重连，连不上才给错误提示与一次手动重试。
@@ -2312,6 +2390,8 @@ function MediaPane({
     if (playback !== 'muted') return undefined
     if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
     const onPointer = (event) => {
+      // 喇叭按钮自己负责静音/有声切换；捕捉阶段的 “点哪都开声音” 不能抢在它前面把状态翻掉。
+      if (event.target?.closest?.('.mc-player-mute')) return
       if (event.target?.closest?.('.mc-root')) unmute()
     }
     document.addEventListener('pointerdown', onPointer, true)
@@ -2330,11 +2410,27 @@ function MediaPane({
     }
   }
 
+  // 转圈只该出现在「真没有数据」的时候。直播分片边界容易只来一个 waiting/stalled
+  // 而没有配对的 playing，光靠事件置假会让圈一直压在正在播的画面上。时间戳在
+  // 前进就证明有帧（timeupdate 约 4Hz），直接清掉。
+  function onMediaTime(event) {
+    const video = event.currentTarget
+    const seconds = Number(video.currentTime) || 0
+    if (seconds !== lastMediaTimeRef.current) {
+      lastMediaTimeRef.current = seconds
+      if (buffering) setBuffering(false)
+      // 画面都出来了，说明清单早就连上了（MANIFEST_PARSED 偶尔会漏配对）。
+      if (connecting) setConnecting(false)
+    }
+    onTime(seconds)
+  }
+
   if (videoLive) {
-    const busy = buffering || (connecting && !hlsError)
+    const busy = !hlsError && (connecting || (buffering && !paused))
     return (
       <div className={compact ? 'mc-media is-compact' : 'mc-media'}>
         <div className="mc-media-stage" data-paused={paused ? 'true' : 'false'}
+          data-player={nativeMode ? 'native' : 'hls'}
           onClick={(event) => {
             if (event.target.closest?.('.mc-media-overlay')) return
             if (event.target.closest?.('.mc-media-unmute')) return
@@ -2342,12 +2438,16 @@ function MediaPane({
           }}>
           <video ref={mediaRef} className="mc-player" playsInline
             src={nativeMode ? fileUrl(sessionId, hls) : undefined}
-            onTimeUpdate={(event) => onTime(Number(event.currentTarget.currentTime) || 0)}
+            onTimeUpdate={onMediaTime}
             onPlay={(event) => {
               setPaused(false)
               setBuffering(false)
               // 以元素真实的静音状态为准：静音兜底播放时不能把“开启声音”入口藏掉。
               setPlayback(event.currentTarget.muted ? 'muted' : 'playing')
+            }}
+            // 播放条上的喇叭把声音打开后，静音兜底提示要立刻让位。
+            onVolumeChange={(event) => {
+              if (!event.currentTarget.muted) setPlayback((current) => (current === 'muted' ? 'playing' : current))
             }}
             onPause={() => setPaused(true)}
             onPlaying={() => { setPaused(false); setBuffering(false) }}

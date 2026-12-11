@@ -198,3 +198,16 @@ test('the todo block is set off from the conclusions above it', async () => {
   assert.ok(gap > 0, '待办跟在结论后面时应有额外的上间距')
   assert.ok(gap > itemGap, `结论与待办之间的间距应大于条目间距：${gap} vs ${itemGap}`)
 })
+
+// 播放条音量不再只是「图标 + 滑杆」：喇叭本身必须是可点按钮，静音/有声一键切换。
+// 构建产物里既要有按钮节点，也要有它的 24×24 点击靶样式，避免组件改了而发布包没重建。
+test('built client ships the player mute button', async () => {
+  const client = await readFile(new URL('../client.js', import.meta.url), 'utf8')
+  const css = withTokens(await readFile(new URL('../client-src/styles.css', import.meta.url), 'utf8'))
+  assert.match(client, /className:\s*"mc-player-mute"/)
+  assert.match(client, /mc-player-mute/)
+  const rule = (css.match(/\.mc-player-mute \{[^}]*\}/g) || [])[0] || ''
+  assert.match(rule, /width:\s*24px/)
+  assert.match(rule, /height:\s*24px/)
+  assert.match(rule, /cursor:\s*pointer/)
+})

@@ -99,6 +99,14 @@ export function getSession(id) {
   return api(`/sessions/${encodeURIComponent(id)}`)
 }
 
+/**
+ * 直播媒体探活：只回 hls/preview 两个相对路径，不解析整条记录。
+ * 详情快照在采集期间是 25 秒兜底刷新，等首个分片时用这个接口 1 秒级补位。
+ */
+export function getLiveMedia(id) {
+  return api(`/sessions/${encodeURIComponent(id)}/live-media`)
+}
+
 const DIRECT_MEDIA_SUFFIXES = /\.(mp4|m4v|mov|webm|m4a|mp3|wav|aac|flac|ogg|opus)$/i
 
 export function fileUrl(sessionId, relativePath) {
