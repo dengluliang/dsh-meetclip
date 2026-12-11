@@ -20,6 +20,7 @@
 - **验证**：`node build/live-player-e2e.mjs` **21/21** 项通过（另有 1 项 SKIP：HeadlessChrome 158 的 `requestFullscreen()` 抛 `TypeError`，全屏断言在有头 Chrome 才执行）；`node build/player-mute-e2e.mjs` **8/8**；`node --test tests/*.test.mjs` **418/418**；后端 `test_backend_reliability` **21 OK**、`test_live_reconnect` **17 OK**。
 - **部署**：`client.js`、`backend/app/capture.py`、`backend/app/routes/sessions.py` 已同步到安装副本（备份 `*.bak-20261210-192909` / `*.bak-20261211-092259`），本地引擎已重启（pid `3960 → 80068`），新路由实测在线。
 - **观察项**：e2e 用例 D 在直播播了几十秒后自动跟读会把 00:06 滚出转写视口导致点击落空，现已改为先暂停 + `scrollIntoView` 再点；强制走 hls.js 的 e2e 环境同时补了 `/meetclip/app/client-hls.js` 静态路由。
+- **发布**：已发布 GitHub Release [v0.9.29](https://github.com/dengluliang/dsh-meetclip/releases/tag/v0.9.29)（release id **477558877**、tag 指向提交 `ea9c2f9`、3 个资产；安装包 793,664 B、sha256 `d88ac49b…9e976`，包内 `client.js` sha256 `e5147b38…c9174` 与工作区一致，`latest.json` feed 已核对）。
 
 ## 0.9.28 批量加入链接自动去重：预读即标记，提交兜底跳过
 
