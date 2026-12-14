@@ -34,7 +34,7 @@ await run(ffmpeg, [
   '-hide_banner', '-loglevel', 'error', '-y',
   '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25',
   '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
-  '-t', '50', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '50', '-pix_fmt', 'yuv420p',
+  '-t', '90', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '50', '-pix_fmt', 'yuv420p',
   '-c:a', 'aac', '-b:a', '96k', source
 ])
 
@@ -183,7 +183,7 @@ await build({
 console.log('· 启动直播 HLS 推流（-c copy，时间戳从 1.417s 开始）')
 const streamer = spawn(ffmpeg, [
   '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
-  '-re', '-itsoffset', '1.417', '-i', source, '-t', '48',
+  '-re', '-itsoffset', '1.417', '-i', source, '-t', '84',
   '-map', '0:v', '-map', '0:a', '-c', 'copy', '-avoid_negative_ts', 'make_zero',
   '-f', 'hls', '-hls_time', '2', '-hls_list_size', '0', '-hls_playlist_type', 'event',
   '-hls_flags', 'independent_segments+temp_file',
@@ -195,11 +195,22 @@ streamer.stderr.on('data', (chunk) => { streamerError += chunk })
 
 const pageJs = fs.readFileSync(path.join(here, '.live-player-e2e-page.js'), 'utf8')
 let requestLog = 0
+let staleHls = null
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1')
   if (requestLog < 24 && url.pathname !== '/') {
     requestLog += 1
     console.log('  http', req.method, url.pathname)
+  }
+  if (url.pathname === '/__stale') {
+    if (url.searchParams.get('on') === '1') {
+      staleHls = fs.readFileSync(path.join(hlsDir, 'index.m3u8'))
+      res.writeHead(200, { 'content-type': 'text/plain' }).end('stale')
+    } else {
+      staleHls = null
+      res.writeHead(200, { 'content-type': 'text/plain' }).end('live')
+    }
+    return
   }
   if (url.pathname === '/') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
@@ -247,6 +258,11 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname.startsWith(`/meetclip/api/files/${SID}/live/`)) {
     const name = path.basename(url.pathname)
+    if (name.endsWith('.m3u8') && staleHls) {
+      res.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl', 'cache-control': 'no-store' })
+      res.end(staleHls)
+      return
+    }
     const file = path.join(hlsDir, name)
     if (!fs.existsSync(file)) { res.writeHead(404); res.end('missing'); return }
     res.writeHead(200, {
@@ -416,6 +432,58 @@ function check(name, ok, detail) {
   } finally { await page.close() }
 }
 
+// ---- 用例 J：直播清单不再增长 → 看门狗重建播放器，清单恢复后自己回直播 ----
+{
+  const page = await openPage('delay=0')
+  try {
+    await waitFor(page.cdp, `(() => { const v = document.querySelector('.mc-media-stage video'); return v && !v.paused })()`, 25000, '看门狗用例：直播开始播放')
+    await sleep(1200)
+    const before = await page.cdp.eval(VIDEO_STATE)
+    // 让服务端把播放列表定格在此刻：播放器把已缓冲的分片吃完后，currentTime 会真的停住，
+    // 但 hls.js 不会报 fatal error——正是旧版界面完全看不出来的“假 LIVE”。
+    await fetch(`${origin}/__stale?on=1`)
+    await page.cdp.eval(`(() => {
+      const v = document.querySelector('.mc-media-stage video')
+      const s = v.seekable
+      if (s && s.length) v.currentTime = Math.max(0, s.end(s.length - 1) - 0.6)
+      v.play?.().catch(() => {})
+    })()`)
+    await sleep(1500)
+    const atEdge = await page.cdp.eval(VIDEO_STATE)
+    // 等它真的停住，再从最后一次前进开始等 9.5 秒；固定 sleep 容易在“还有缓冲”时误判。
+    let lastTime = -1
+    let stableAt = Date.now()
+    while (Date.now() - stableAt < 9500) {
+      const nowTime = Number(await page.cdp.eval(`document.querySelector('.mc-media-stage video')?.currentTime || 0`))
+      if (nowTime !== lastTime) {
+        lastTime = nowTime
+        stableAt = Date.now()
+      }
+      await sleep(400)
+    }
+    const frozen = await page.cdp.eval(VIDEO_STATE)
+    const label = await page.cdp.eval(`document.querySelector('.mc-player-time')?.textContent || ''`)
+    const watchdog = await page.cdp.eval(`Number(document.querySelector('.mc-media-stage')?.dataset.watchdog || 0)`)
+    check('画面时间停住 8 秒后看门狗确实重建了播放器',
+      watchdog >= 1 && !/已暂停/.test(label), {
+        watchdog, label, visibility: await page.cdp.eval('document.visibilityState'),
+        before: before.currentTime, atEdge: atEdge.currentTime,
+        frozen: frozen.currentTime, paused: frozen.paused
+      })
+
+    // 清单恢复增长：新实例不需要重启采集，自己接着播
+    await fetch(`${origin}/__stale?on=0`)
+    await waitFor(page.cdp, `(() => {
+      const v = document.querySelector('.mc-media-stage video')
+      return v && v.currentTime > ${Number(frozen.currentTime || 0) + 0.5}
+    })()`, 15000, '看门狗重建后画面继续前进')
+    const after = await page.cdp.eval(VIDEO_STATE)
+    check('恢复后画面继续前进，不是靠重启采集', after.paused === false && after.currentTime > frozen.currentTime + 0.5, {
+      frozen: frozen.currentTime, after: after.currentTime
+    })
+  } finally { await fetch(`${origin}/__stale?on=0`).catch(() => {}); await page.close() }
+}
+
 // ---- 用例 F：live_media 事件直接挂播放器（不重拉详情）+ 分片边界不留转圈 ----
 {
   const page = await openPage('delay=600000&liveEvent=1600&sse=1')
@@ -496,10 +564,61 @@ function check(name, ok, detail) {
       await page.cdp.eval(`navigator.userActivation ? navigator.userActivation.hasBeenActive : false`), {})
     await waitFor(page.cdp, `!!document.querySelector('.mc-media-stage video')`, 25000, '直播播放器出现（有点击）')
     await waitFor(page.cdp, `(() => { const v = document.querySelector('.mc-media-stage video'); return v && !v.paused })()`, 25000, '点击后自动播放')
-    await sleep(1000)
+    await sleep(800)
     const state = await page.cdp.eval(VIDEO_STATE)
-    check('有点击时自动播放且不是静音', !state.paused && state.muted === false, state)
+    check('静音自动播放；点击页面不会再偷偷开声音', !state.paused && state.muted === true, state)
+
+    // 点画面只切暂停，不碰声音
+    const stagePoint = await page.cdp.eval(`(() => {
+      const stage = document.querySelector('.mc-media-stage')
+      const box = stage.getBoundingClientRect()
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+    })()`)
+    await page.cdp.click(stagePoint.x, stagePoint.y)
+    await sleep(500)
+    const pausedState = await page.cdp.eval(VIDEO_STATE)
+    const pausedLabel = await page.cdp.eval(`document.querySelector('.mc-player-time')?.textContent || ''`)
+    check('点画面暂停；角标显示「已暂停」而不是 LIVE',
+      pausedState.paused && /已暂停/.test(pausedLabel) && !/LIVE/.test(pausedLabel), { pausedLabel, ...pausedState })
+    check('点画面不会偷偷开声音', pausedState.muted === true, pausedState)
+
+    // 再点画面继续播放，仍然静音
+    await page.cdp.click(stagePoint.x, stagePoint.y)
+    await sleep(400)
+    const resumedState = await page.cdp.eval(VIDEO_STATE)
+    check('再点画面继续播放，仍保持静音', !resumedState.paused && resumedState.muted === true, resumedState)
+
+    // 明确点「开启声音」才开声音
+    const unmutePoint = await page.cdp.eval(`(() => {
+      const button = document.querySelector('.mc-media-unmute')
+      if (!button) return null
+      const box = button.getBoundingClientRect()
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+    })()`)
+    if (unmutePoint) {
+      await page.cdp.click(unmutePoint.x, unmutePoint.y)
+      await sleep(500)
+    }
+    const unmutedState = await page.cdp.eval(VIDEO_STATE)
+    check('点「开启声音」后有声音且继续播放', !unmutedState.paused && unmutedState.muted === false, unmutedState)
     if (shots) await screenshot(page.cdp, path.join(here, 'live-player-playing.png'))
+
+    // 暂停后按钮变成「回到直播」，点击恢复播放（不重启采集）
+    await page.cdp.click(stagePoint.x, stagePoint.y)
+    await sleep(450)
+    const latest = await page.cdp.eval(`(() => {
+      const button = document.querySelector('.mc-player-latest')
+      if (!button) return null
+      const box = button.getBoundingClientRect()
+      return { text: (button.textContent || '').trim(), x: box.left + box.width / 2, y: box.top + box.height / 2 }
+    })()`)
+    check('暂停时按钮变成「回到直播」', latest?.text === '回到直播', latest)
+    if (latest) {
+      await page.cdp.click(latest.x, latest.y)
+      await sleep(800)
+    }
+    const backLive = await page.cdp.eval(VIDEO_STATE)
+    check('回到直播恢复播放', backLive.paused === false, backLive)
 
     const stop = await page.cdp.eval(`(() => {
       const button = document.querySelector('.mc-detail-actions [data-variant=stop]')

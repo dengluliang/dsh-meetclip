@@ -8,6 +8,7 @@ import {
   revealRecord, saveRecordNotes, searchRecord, startSession, stopSession
 } from '../lib/api.js'
 import { motionOf, liveMediaOf, shouldReloadForEvent, withLiveMedia } from '../lib/liveEvents.js'
+import { liveLag, livePlaybackState, shouldRebuildPlayer, PLAYER_STALL_MS, PLAYER_REBUILD_LIMIT, PLAYER_REBUILD_WINDOW_MS } from '../lib/liveStatus.js'
 import { createReloadGate } from '../lib/reload-gate.js'
 import { patchTranscriptOverlay, preserveTranscriptIdentity, reconcileTranscriptOverlay } from '../lib/format.js'
 import { ScreenCaptureDialog } from './ScreenCaptureDialog.jsx'
@@ -331,7 +332,15 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
       if (payload?.kind === 'progress') {
         setDetail((prev) => prev ? {
           ...prev,
-          live: { ...prev.live, live_media_time: payload.media_time }
+          live: {
+            ...prev.live,
+            live_media_time: payload.media_time,
+            health: {
+              ...(prev.live?.health || {}),
+              ...(Number.isFinite(Number(payload.stalled_seconds))
+                ? { stalled_seconds: Number(payload.stalled_seconds) } : {})
+            }
+          }
         } : prev)
         return
       }
@@ -556,8 +565,13 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
       } else if (event.key === ' ' && !target.closest('button,select,a')) {
         if (!mediaRef.current) return
         event.preventDefault()
-        if (mediaRef.current.paused) mediaRef.current.play?.().catch(() => {})
-        else mediaRef.current.pause?.()
+        if (mediaRef.current.paused) {
+          mediaRef.current.play?.().catch(() => {})
+          showToast('已继续播放')
+        } else {
+          mediaRef.current.pause?.()
+          showToast('已暂停画面')
+        }
       } else if (modifier && event.key.toLowerCase() === 'f') {
         if (tab !== 'content') return
         event.preventDefault()
@@ -592,6 +606,10 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   const canResumeLive = kind === 'live' && !running && !queued && Boolean(detail?.source_url)
     && Boolean(detail?.media_path) && detail?.status !== 'processing'
   const reconnects = Array.isArray(detail?.live?.reconnects) ? detail.live.reconnects : []
+  // 采集进度与播放位置是两件事：顶部/列表用前者，播放条用后者算落后。
+  const captureSeconds = Math.max(0, Number(detail?.live?.live_media_time) || Number(detail?.live?.recording_seconds) || 0)
+  const captureStalled = Math.max(0, Number(detail?.live?.health?.stalled_seconds) || 0)
+  const canReconnectCapture = running && kind === 'live' && captureStalled >= 30
   const canRetryLink = kind === 'link_video' && linkJob?.job_state === 'error'
   const canCancelLink = kind === 'link_video' && Boolean(linkJob) && linkJob?.job_state !== 'error' && linkJob?.job_state !== 'done'
 
@@ -620,6 +638,12 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   const notices = []
   if (queued) {
     notices.push({ tone: 'warn', text: `排队第 ${detail?.queue_position || view.queue_position || 1} 位 · 轮到后自动处理` })
+  }
+  if (running && kind === 'live' && captureStalled >= 15) {
+    notices.push({
+      tone: 'warn',
+      text: `采集已 ${Math.round(captureStalled)} 秒没有收到新画面${captureStalled >= 30 ? '，可点右上角「重连采集」' : '，超过 30 秒可手动重连；录制与已保存内容不受影响'}`
+    })
   }
   if (linkJob && !['done'].includes(linkJob.job_state)) {
     const stateLabels = {
@@ -1142,8 +1166,8 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
             {view.queue_position ? <span>{t('list.queue').replace('{n}', String(view.queue_position))}</span> : null}
             {view.source_url ? <a href={view.source_url} target="_blank" rel="noreferrer noopener">{t('detail.source')}</a> : null}
             {running ? (
-              <span className="mc-live-capsule" title="正在采集">
-                <span className="mc-live-dot" /> {clock(currentTime || detail?.live?.live_media_time || 0)}
+              <span className="mc-live-capsule" title="已录时长（来自后端采集进度；播放位置见播放条）">
+                <span className="mc-live-dot" /> 已录 {clock(captureSeconds)}
                 {shots.length ? ` · ${shots.length} 张截图` : ''}
                 {detail?.stream_quality ? ` · ${detail.stream_quality}` : ''}
               </span>
@@ -1156,11 +1180,11 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
           </div>
         </div>
         <div className="mc-detail-actions">
-          {running && kind === 'live' ? (
+          {canReconnectCapture ? (
             <button type="button" className="mc-button mc-button-small" disabled={Boolean(actionBusy)}
-              title="直播流卡住时不用等自动重连，立刻换一条流接着录（仍是同一条记录）"
-              onClick={() => act('reconnect', () => reconnectSession(sessionId), '已请求重连，几秒后会继续录制')}>
-              {actionBusy === 'reconnect' ? '重连中…' : '立即重连'}
+              title="采集连续 30 秒没有新画面时才出现：立刻换一条流接着录（仍是同一条记录）；只修录制，不影响播放器"
+              onClick={() => act('reconnect', () => reconnectSession(sessionId), '已请求重连采集，几秒后会继续录制')}>
+              {actionBusy === 'reconnect' ? '重连中…' : '重连采集'}
             </button>
           ) : null}
           {running ? (
@@ -1381,6 +1405,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
               : { gridTemplateRows: `${(stageRatio * 100).toFixed(3)}% 8px minmax(0, 1fr)`, gridTemplateColumns: 'minmax(0, 1fr)' }) : undefined}>
             <div className="mc-stage-visual" data-compact={tab === 'minutes' ? 'true' : 'false'}>
               <MediaPane detail={detail} summary={summary} sessionId={sessionId} t={t} mediaRef={mediaRef}
+                captureTime={captureSeconds}
                 marks={marks} shots={shots} hits={findMatches.map((row) => ({ ts: row.ts }))}
                 onSeek={(value) => seek(value)}
                 stageFullscreen={stageFullscreen} stageLayout={stageLayout}
@@ -2026,6 +2051,7 @@ function PlayerScrubber({
 
 function PlayerBar({
   mediaRef, live, isVideo = false, t, marks = [], shots = [], hits = [], onSeek = null,
+  captureTime = 0, connecting = false, hlsError = '', stalled = false, onGoLive = null,
   stageFullscreen = false, stageLayout = 'side', onStageLayout = () => {}, onToggleFullscreen = () => {},
   compact = false, onExpand = null, onToggle = null
 }) {
@@ -2078,6 +2104,11 @@ function PlayerBar({
   const span = live ? seekWindow : (state.duration > 0 ? state.duration : seekWindow)
   const spanStart = live ? state.seekStart : 0
   const timed = state.duration > 0
+  // 直播落后量用「后端已录进度 - 播放位置」，比 seekable 末尾更接近真实直播边缘。
+  const lag = live ? liveLag(captureTime, state.time) : 0
+  const status = livePlaybackState({
+    recording: live, paused: state.paused, connecting, stalled, error: hlsError, lag
+  })
   const volume = Math.max(0, Math.min(1, Number(state.volume) || 0))
   const muted = state.muted || volume <= 0.001
   // 静音时滑杆归零（和喇叭图标一致）；拖动滑杆本身也会解除静音。
@@ -2112,6 +2143,7 @@ function PlayerBar({
     else media.pause?.()
   }
   function seekLive() {
+    if (typeof onGoLive === 'function') { onGoLive(); return }
     const media = mediaRef.current
     if (!media) return
     const seekable = media.seekable
@@ -2148,8 +2180,10 @@ function PlayerBar({
           <PlayGlyph paused={state.paused} />
         </button>
         <span className="mc-player-time mc-mono">
-          {live || !timed ? (
-            <>{clock(state.time)} <span className="mc-player-live-tag">· LIVE</span></>
+          {live ? (
+            <>{clock(state.time)} <span className="mc-player-live-tag" data-tone={status.tone}>{status.label}</span></>
+          ) : !timed ? (
+            <>{clock(state.time)}</>
           ) : (
             <>
               <span className="mc-player-time-current">{clock(state.time)}</span>
@@ -2160,8 +2194,9 @@ function PlayerBar({
         </span>
         <span className="mc-player-row-space" />
         {live ? (
-          <button type="button" className="mc-player-latest" onClick={seekLive} title="跳到直播最新画面">
-            <span aria-hidden="true" />最新
+          <button type="button" className="mc-player-latest" onClick={seekLive}
+            title="跳到直播最新画面并继续播放（不重启采集）">
+            <span aria-hidden="true" />{status.atLiveEdge ? '最新' : '回到直播'}
           </button>
         ) : (
           <span className="mc-player-rate" title="播放速度">
@@ -2212,6 +2247,7 @@ function PlayerBar({
 
 function MediaPane({
   detail, summary, sessionId, t, mediaRef, onTime, marks = [], shots = [], hits = [], onSeek = null,
+  captureTime = 0,
   stageFullscreen = false, stageLayout = 'side', onStageLayout = () => {}, onToggleFullscreen = () => {},
   compact = false, onExpand = () => {}
 }) {
@@ -2232,8 +2268,13 @@ function MediaPane({
   const [playback, setPlayback] = React.useState('idle')   // idle | playing | muted | blocked
   const [paused, setPaused] = React.useState(true)
   const [buffering, setBuffering] = React.useState(false)
+  const [stalled, setStalled] = React.useState(false)
+  const [watchdogRebuilds, setWatchdogRebuilds] = React.useState(0)
   const userPausedRef = React.useRef(false)
   const lastMediaTimeRef = React.useRef(-1)
+  // 看门狗：记录最后一次真的前进了的时间；重建次数按窗口限流，避免卡住时疯狂重载。
+  const progressRef = React.useRef({ at: Date.now(), time: -1 })
+  const rebuildRef = React.useRef({ at: 0, count: 0 })
   const view = detail || summary || {}
   const live = Boolean(detail?.recording)
   const hls = detail?.live_hls_path
@@ -2274,12 +2315,15 @@ function MediaPane({
     const start = () => {
       if (destroyed) return
       setConnecting(true)
-      instance = new Hls({ enableWorker: true, lowLatencyMode: false })
+      instance = new Hls({ enableWorker: true, lowLatencyMode: false, startPosition: -1 })
       instance.on(Hls.Events.MANIFEST_PARSED, () => {
         if (destroyed) return
         attempts = 0
         setConnecting(false)
         setHlsError('')
+        progressRef.current = { at: Date.now(), time: Number(video.currentTime) || 0 }
+        // 看门狗重建后 video 可能停在暂停：用户没主动暂停才继续播；被浏览器拦截就交给静音兜底。
+        if (!userPausedRef.current) video.play?.().catch(() => {})
       })
       instance.on(Hls.Events.ERROR, (_event, data) => {
         if (destroyed || !data?.fatal) return
@@ -2289,6 +2333,7 @@ function MediaPane({
         const status = Number(data?.response?.code || data?.networkDetails?.status || 0)
         if (status === 404) {
           setConnecting(false)
+          setStalled(false)
           setHlsError('offline')
           try { instance.destroy() } catch {}
           instance = null
@@ -2307,6 +2352,7 @@ function MediaPane({
           return
         }
         setConnecting(false)
+        setStalled(false)
         setHlsError(data?.details === 'levelLoadError' ? 'offline' : 'failed')
       })
       instance.loadSource(fileUrl(sessionId, hls))
@@ -2319,6 +2365,61 @@ function MediaPane({
       try { instance?.destroy() } catch {}
     }
   }, [live, hls, mse, Hls, sessionId, hlsGeneration, mediaRef])
+
+  // 播放器看门狗：采集正常 + 用户没暂停 + 在前台，但画面时间连续 8 秒不动，
+  // 就重建 hls.js 并跳到直播最新。只修播放器，绝不碰后端的 ffmpeg / 已录内容。
+  React.useEffect(() => {
+    if (!live) {
+      setStalled(false)
+      return undefined
+    }
+    const tick = () => {
+      const video = mediaRef.current
+      if (!video || hlsError) {
+        setStalled(false)
+        return
+      }
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        // 切后台时 timeupdate 本来就会停，不能把它当卡死；回来后重新计时。
+        progressRef.current.at = Date.now()
+        return
+      }
+      if (video.paused) {
+        progressRef.current.at = Date.now()
+        if (stalled) setStalled(false)
+        return
+      }
+      const now = Date.now()
+      const frozenMs = now - progressRef.current.at
+      if (frozenMs < PLAYER_STALL_MS) {
+        if (stalled) setStalled(false)
+        return
+      }
+      setStalled(true)
+      const rebuild = rebuildRef.current
+      if (rebuild.count && now - rebuild.at > PLAYER_REBUILD_WINDOW_MS) rebuild.count = 0
+      if (!shouldRebuildPlayer({
+        now, lastRebuildAt: rebuild.at, rebuilds: rebuild.count, frozenMs,
+        paused: false, hidden: false, error: Boolean(hlsError)
+      })) {
+        // 两次重建仍救不回来：交给错误层，至少让用户能看到并手动重试。
+        if (rebuild.count >= PLAYER_REBUILD_LIMIT) setHlsError('failed')
+        return
+      }
+      rebuildRef.current = { at: now, count: rebuild.count + 1 }
+      setWatchdogRebuilds((value) => value + 1)
+      progressRef.current.at = now
+      if (nativeMode) {
+        // Safari/AVPlayer 没有 hls.js 实例可重建，重新加载同一个地址即可。
+        try { video.load(); if (!userPausedRef.current) video.play?.().catch(() => {}) } catch {}
+        return
+      }
+      setConnecting(true)
+      setHlsGeneration((value) => value + 1)
+    }
+    const timer = setInterval(tick, 1000)
+    return () => clearInterval(timer)
+  }, [live, hlsError, nativeMode, mediaRef])
 
   // 开始采集后自动播放：先按有声播；被浏览器拦下就静音先出画面，
   // 再把“开启声音”交给一次点击，避免整块画面停在黑屏。
@@ -2385,24 +2486,28 @@ function MediaPane({
     setPlayback('playing')
   }, [mediaRef])
 
-  // 静音兜底后，用户第一次在面板里点击时顺手把声音打开。
-  React.useEffect(() => {
-    if (playback !== 'muted') return undefined
-    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
-    const onPointer = (event) => {
-      // 喇叭按钮自己负责静音/有声切换；捕捉阶段的 “点哪都开声音” 不能抢在它前面把状态翻掉。
-      if (event.target?.closest?.('.mc-player-mute')) return
-      if (event.target?.closest?.('.mc-root')) unmute()
-    }
-    document.addEventListener('pointerdown', onPointer, true)
-    return () => document.removeEventListener('pointerdown', onPointer, true)
-  }, [playback, unmute])
+  // 「回到直播」是播放器动作，不重启采集：跳到可播末尾并继续播。
+  const goLive = React.useCallback(() => {
+    const video = mediaRef.current
+    if (!video) return
+    userPausedRef.current = false
+    let edge = NaN
+    try {
+      const ranges = video.seekable
+      if (ranges && ranges.length) edge = Number(ranges.end(ranges.length - 1))
+    } catch {}
+    if (!Number.isFinite(edge) || edge <= 1) edge = Math.max(0, Number(captureTime) || 0)
+    video.currentTime = Math.max(0, edge - 1.5)
+    progressRef.current = { at: Date.now(), time: video.currentTime }
+    video.play?.().catch(() => {})
+  }, [captureTime, mediaRef])
 
   function toggleSurface() {
     const video = mediaRef.current
     if (!video || hlsError) return
     if (video.paused) {
       userPausedRef.current = false
+      progressRef.current.at = Date.now()
       video.play?.().catch(() => {})
     } else {
       userPausedRef.current = true
@@ -2422,6 +2527,13 @@ function MediaPane({
       // 画面都出来了，说明清单早就连上了（MANIFEST_PARSED 偶尔会漏配对）。
       if (connecting) setConnecting(false)
     }
+    if (seconds !== progressRef.current.time) {
+      progressRef.current = { at: Date.now(), time: seconds }
+      if (stalled) setStalled(false)
+      if (rebuildRef.current.count && Date.now() - rebuildRef.current.at > PLAYER_REBUILD_WINDOW_MS) {
+        rebuildRef.current.count = 0
+      }
+    }
     onTime(seconds)
   }
 
@@ -2431,6 +2543,7 @@ function MediaPane({
       <div className={compact ? 'mc-media is-compact' : 'mc-media'}>
         <div className="mc-media-stage" data-paused={paused ? 'true' : 'false'}
           data-player={nativeMode ? 'native' : 'hls'}
+          data-stalled={stalled ? 'true' : 'false'} data-watchdog={watchdogRebuilds}
           onClick={(event) => {
             if (event.target.closest?.('.mc-media-overlay')) return
             if (event.target.closest?.('.mc-media-unmute')) return
@@ -2450,7 +2563,12 @@ function MediaPane({
               if (!event.currentTarget.muted) setPlayback((current) => (current === 'muted' ? 'playing' : current))
             }}
             onPause={() => setPaused(true)}
-            onPlaying={() => { setPaused(false); setBuffering(false) }}
+            onPlaying={() => {
+              setPaused(false); setBuffering(false)
+              // 不能在这里重置 progressRef：分片边界会反复触发 playing，
+              // 那样“画面不动”的计时永远归零，看门狗就永远不会触发。
+              if (stalled) setStalled(false)
+            }}
             onWaiting={() => setBuffering(true)}
             onStalled={() => setBuffering(true)}
             onSeeking={() => setBuffering(true)}
@@ -2462,6 +2580,7 @@ function MediaPane({
           ) : null}
           {busy ? <span className="mc-media-spinner" aria-hidden="true" /> : null}
           {connecting && !hlsError ? <span className="mc-media-status">{t('detail.hlsReconnecting')}</span> : null}
+          {stalled && !connecting && !hlsError ? <span className="mc-media-status">画面卡住，正在自动恢复…</span> : null}
           {playback === 'muted' && !hlsError ? (
             <button type="button" className="mc-media-unmute"
               onClick={(event) => { event.stopPropagation(); unmute() }}
@@ -2474,6 +2593,9 @@ function MediaPane({
               <button type="button" className="mc-button mc-button-small"
                 onClick={() => {
                   setHlsError('')
+                  setStalled(false)
+                  rebuildRef.current = { at: 0, count: 0 }
+                  progressRef.current = { at: Date.now(), time: Number(mediaRef.current?.currentTime) || 0 }
                   setHlsGeneration((value) => value + 1)
                   // 原生 HLS（Safari）没有 hls.js 实例可重建：让 video 重新加载同一地址。
                   if (nativeMode) mediaRef.current?.load?.()
@@ -2482,6 +2604,8 @@ function MediaPane({
           ) : null}
         </div>
         <PlayerBar mediaRef={mediaRef} live isVideo t={t} onToggle={toggleSurface}
+          captureTime={captureTime} connecting={connecting} hlsError={hlsError} stalled={stalled}
+          onGoLive={goLive}
           marks={marks} shots={shots} hits={hits} onSeek={onSeek}
           stageFullscreen={stageFullscreen} stageLayout={stageLayout}
           onStageLayout={onStageLayout} onToggleFullscreen={onToggleFullscreen}

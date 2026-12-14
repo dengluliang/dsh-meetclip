@@ -788,7 +788,7 @@ def cancel_session(sid: str):
 
 @router.post("/api/sessions/{sid}/reconnect")
 def reconnect_session(sid: str):
-    """录制中手动换流：不等退避，立即重连续录同一条记录。"""
+    """录制中手动换流：不等退避，马上重连续录同一条记录（只修采集，不动播放器）。"""
     require_session(sid)
     if not capture.force_reconnect(sid):
         raise HTTPException(409, "当前没有正在录制的直播")

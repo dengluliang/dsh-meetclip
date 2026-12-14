@@ -20,7 +20,7 @@ from unittest.mock import patch
 import uuid
 
 
-def make_clip(path, seconds=1.0, size="320x240"):
+def make_clip(path, seconds=1.0, size="320x240", gop=None):
     """生成一段可解析的 h264+aac mpegts 片段（不出网）。"""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -28,7 +28,8 @@ def make_clip(path, seconds=1.0, size="320x240"):
         "ffmpeg", "-y", "-loglevel", "error",
         "-f", "lavfi", "-i", f"color=c=black:s={size}:d={seconds}:r=10",
         "-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}",
-        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "ultrafast", *(("-g", str(gop)) if gop else ()),
+        "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-shortest", "-f", "mpegts", str(path),
     ], capture_output=True)
     if r.returncode != 0 or not path.exists():
@@ -91,6 +92,64 @@ class LiveReconnectTests(unittest.TestCase):
         url = "https://x.bilivideo.com/live.flv?expires=1795599218&len=0&sig=abc"
         self.assertEqual(self.capture._url_expiry(url), 1795599218.0)
         self.assertIsNone(self.capture._url_expiry("https://x.bilivideo.com/live.flv"))
+
+    def test_hls_append_keeps_playlist_identity(self):
+        """续录必须只追加：编号连续、媒体序列不跳。
+
+        旧实现把「已有片数」传给 -start_number，append_list 又叠加一次，
+        实测会写成 0,1,2 → 0,1,2,6，并让 MEDIA-SEQUENCE 从 0 变成 3；
+        播放器正在读的清单原地改身份，很容易卡在分片边界。
+        """
+        task, d = self.new_task()
+        task._seg_base = 0
+        first_src = make_clip(d / "hls-a.ts", 6.0, gop=20)
+        second_src = make_clip(d / "hls-b.ts", 4.0, gop=20)
+
+        def playlist():
+            lines = [line.strip() for line in (d / "live" / "index.m3u8").read_text(encoding="utf-8").splitlines()]
+            seq = next(int(line.split(":", 1)[1]) for line in lines if line.startswith("#EXT-X-MEDIA-SEQUENCE:"))
+            segments = [line for line in lines if line.startswith("seg_")]
+            return seq, segments
+
+        task._pipeline(str(first_src), None, False, False, False,
+                       hls_dir=d / "live", hls_append=False)
+        seq_1, segments_1 = playlist()
+        self.assertGreaterEqual(len(segments_1), 2)
+        self.assertEqual(seq_1, 0)
+        self.assertEqual(segments_1, [f"seg_{i:05d}.ts" for i in range(len(segments_1))])
+
+        task._pipeline(str(second_src), None, False, False, False,
+                       hls_dir=d / "live", hls_append=True)
+        seq_2, segments_2 = playlist()
+        self.assertEqual(seq_2, 0, "续录不能改写播放器正在读的媒体序列")
+        self.assertEqual(segments_2, [f"seg_{i:05d}.ts" for i in range(len(segments_2))],
+                         "续录分片编号必须连续，不能跳号/重号")
+        self.assertEqual(segments_2[:len(segments_1)], segments_1)
+        self.assertGreater(len(segments_2), len(segments_1))
+
+    def test_snapshot_health_reports_frame_age(self):
+        task, _ = self.new_task()
+        task.capturing = True
+        task.last_frame_at = time.time() - 12.5
+        health = task.snapshot()["health"]
+        self.assertAlmostEqual(health["stalled_seconds"], 12.5, delta=0.6)
+        self.assertGreater(health["last_frame_at"], 0)
+
+        task.capturing = False
+        self.assertEqual(task.snapshot()["health"]["stalled_seconds"], 0)
+
+    def test_progress_event_carries_frame_age(self):
+        """进度事件每秒一条，采集卡住时前端不用等 25 秒快照才知道。"""
+        task, _ = self.new_task()
+        task.capturing = True
+        task.last_frame_at = time.time() - 3.2
+        task._last_progress_emit = 0
+        events = []
+        with patch.object(task, "emit", side_effect=lambda kind, **kw: events.append({"kind": kind, **kw})):
+            task._emit_progress()
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["kind"], "progress")
+        self.assertAlmostEqual(events[0]["stalled_seconds"], 3.2, delta=0.6)
 
     # ---------- 首个分片/预览图就绪事件 ----------
     def test_live_media_event_fires_once_per_file(self):

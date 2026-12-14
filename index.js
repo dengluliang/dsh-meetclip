@@ -1,5 +1,4 @@
-import { jsonResponse, requireBrowser } from './src/host/http.js'
-import { registerAppRoutes } from './src/host/routes.js'
+import { makeBackendProxy, registerAppRoutes } from './src/host/routes.js'
 import { MeetClipRuntime } from './src/host/runtime.js'
 import { registerTools } from './src/host/tools.js'
 import { registerSkills } from './src/host/skills.js'
@@ -18,14 +17,8 @@ export function apply(ctx, rawConfig) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: '/meetclip/api',
-    handler: async (req, res) => {
-      const rejection = requireBrowser(ctx, req)
-      if (rejection) {
-        jsonResponse(res, rejection, { detail: rejection === 401 ? '本地页面会话无效' : '请求来源不被信任' })
-        return
-      }
-      await runtime.backend.forward(req, res)
-    }
+    auth: 'required',
+    handler: makeBackendProxy(ctx, runtime)
   }))
 
   registerTools(ctx, runtime)

@@ -144,7 +144,9 @@ prefs.json（<stateDir>，0o600）
 
 ## 安全边界
 
-- 浏览器鉴权与 Host/Origin 检查由 `connection.requestRejection` 完成。
+- 浏览器鉴权与 Host/Origin 检查归 DSH 宿主：0.2.2-rc.2 起 WebServer 在进入 handler 前按 `auth: 'required'`
+  准入，并把已准入的 Peer 作为最后一个参数传入（`src/host/http.js` 的守卫直接放行）；旧版 Host 仍走
+  `connection.requestRejection`。
 - 上传仅 `<stateDir>/uploads`；内录仅 `<dataDir>/<session>/` 下目标路径。
 - 导入工具限制在 uploads/data；不提供任意路径/命令/HTTP。
 - Keychain 密钥只由后端读取；页面不返回密钥。

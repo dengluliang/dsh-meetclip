@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MeetClip 发布会直播采集 · 架构与修复</title>
+<style>
+  :root{
+    --ink:#14202b; --muted:#60707f; --faint:#8b98a5; --line:#d9e2ec; --panel:#ffffff;
+    --bg:#f4f7fb; --blue:#2f6fed; --blue-soft:#e8f0ff; --purple:#7857f5; --purple-soft:#f0ecff;
+    --green:#138a5b; --green-soft:#e6f6ee; --red:#d93a3f; --red-soft:#fdecec;
+    --amber:#e08a18; --amber-soft:#fff4df;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg)}
+  body{width:1800px;height:2920px;position:relative;overflow:hidden;
+    font-family:"PingFang SC","Noto Sans SC","Hiragino Sans GB",-apple-system,"Helvetica Neue",Arial,sans-serif;
+    color:var(--ink);-webkit-font-smoothing:antialiased}
+  .mono{font-family:"SF Mono",Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+  #canvas{position:absolute;inset:0;width:1800px;height:2920px;
+    background:
+      radial-gradient(1100px 420px at 8% -6%, #dce9ff 0%, rgba(220,233,255,0) 62%),
+      radial-gradient(900px 420px at 96% 0%, #eee7ff 0%, rgba(238,231,255,0) 60%),
+      var(--bg);}
+  #canvas::after{content:"";position:absolute;inset:0;pointer-events:none;
+    background-image:linear-gradient(rgba(20,32,43,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(20,32,43,.035) 1px,transparent 1px);
+    background-size:60px 60px;opacity:.35}
+  .brand{position:absolute;left:60px;top:38px;font-size:12px;letter-spacing:.2em;color:var(--blue);font-weight:700}
+  h1{position:absolute;left:60px;top:66px;margin:0;font-size:44px;line-height:1.12;letter-spacing:-.02em}
+  h1 em{font-style:normal;color:var(--red)}
+  .lede{position:absolute;left:60px;top:130px;margin:0;font-size:17px;line-height:1.6;color:#41505f}
+  .ref{position:absolute;left:60px;top:176px;font-size:12.5px;color:var(--faint)}
+  .ref b{color:#41505f;font-weight:600}
+  .legend{position:absolute;right:60px;top:76px;display:flex;gap:18px;align-items:center;font-size:12.5px;color:#4b5a69}
+  .legend span{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+  .dot{width:18px;height:4px;border-radius:2px;display:inline-block}
+  .dot.blue{background:var(--blue)} .dot.purple{background:var(--purple)}
+  .dot.red{background:var(--red)} .dot.green{background:var(--green)} .dot.gray{background:#9aa7b4}
+  .panel{position:absolute;left:40px;width:1720px;border:1px solid #e3eaf2;border-radius:26px;
+    background:rgba(255,255,255,.9);box-shadow:0 18px 40px rgba(31,55,88,.07)}
+  .sec-no{position:absolute;left:30px;top:22px;font-size:12px;font-weight:800;letter-spacing:.16em;color:var(--blue)}
+  .sec-title{position:absolute;left:30px;top:42px;font-size:26px;font-weight:800;letter-spacing:-.01em}
+  .sec-sub{position:absolute;left:30px;top:82px;font-size:13.5px;color:var(--muted)}
+  .tag{position:absolute;right:30px;top:44px;font-size:12px;font-weight:700;padding:7px 12px;border-radius:999px}
+  .tag.red{background:var(--red-soft);color:#a32529;border:1px solid #f5c9c9}
+  .tag.green{background:var(--green-soft);color:#0b6b46;border:1px solid #bfe8d3}
+  .colhead{position:absolute;font-size:11px;font-weight:800;letter-spacing:.08em;color:#7b8a98;text-transform:uppercase}
+  .colhead b{color:#3e4d5c}
+  .node{position:absolute;border:1px solid #dfe7f0;border-radius:14px;background:#fff;
+    padding:11px 14px;box-shadow:0 3px 9px rgba(42,65,96,.045);overflow:hidden}
+  .node.blue{border-color:#c8dafb;background:linear-gradient(180deg,#fbfdff,#f3f8ff)}
+  .node.purple{border-color:#d9d0fb;background:linear-gradient(180deg,#fdfcff,#f8f5ff)}
+  .node.green{border-color:#b9e3cd;background:linear-gradient(180deg,#fcfffd,#f1fbf5);box-shadow:0 0 0 2px rgba(19,138,91,.06),0 4px 12px rgba(19,138,91,.07)}
+  .node.dim{opacity:.58;filter:saturate(.5)}
+  .node h3{margin:0;font-size:14.5px;font-weight:750;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .node p{margin:5px 0 0;font-size:11.8px;line-height:1.45;color:#657483;white-space:normal}
+  .node p .mono{font-size:11px;color:#3f4e5d;background:#eef2f7;border-radius:4px;padding:1px 4px}
+  .hostnode{border-style:dashed;border-color:#c3cedb;background:rgba(249,251,254,.85);box-shadow:none}
+  .hostnode h3{font-size:13px}
+  .hostnode p{font-size:10.7px}
+  .badge{position:absolute;width:25px;height:25px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+    font-size:12px;font-weight:800;z-index:5;box-shadow:0 2px 7px rgba(0,0,0,.14);border:2px solid #fff}
+  .badge.red{background:var(--red);color:#fff}
+  .badge.green{background:var(--green);color:#fff}
+  .callout{position:absolute;font-size:11px;line-height:1.35;padding:5px 8px;border-radius:8px;z-index:4}
+  .callout.red{background:#fff3f3;border:1px solid #f3c4c4;color:#9a2a2e}
+  .callout.green{background:#f1fbf5;border:1px solid #bce5cd;color:#0b6b46}
+  .callout.gray{background:#fff;border:1px solid #dbe3ec;color:#5c6b79}
+  .issue{position:absolute;height:116px;border-radius:14px;background:#fff;border:1px solid #ead1d1;
+    padding:13px 15px;box-shadow:0 3px 10px rgba(80,30,30,.035)}
+  .issue .no{position:absolute;right:12px;top:12px;width:22px;height:22px;border-radius:50%;background:var(--red);color:#fff;
+    font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center}
+  .issue h4{margin:0;font-size:13.5px;font-weight:800;color:#8f2529}
+  .issue p{margin:6px 0 0;font-size:11.4px;line-height:1.5;color:#5d4b4c}
+  .fix{position:absolute;height:116px;border-radius:14px;background:#fff;border:1px solid #c4e6d2;padding:13px 15px;
+    box-shadow:0 3px 10px rgba(20,90,60,.04)}
+  .fix .no{position:absolute;right:12px;top:12px;width:22px;height:22px;border-radius:50%;background:var(--green);color:#fff;
+    font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center}
+  .fix h4{margin:0;font-size:13.5px;font-weight:800;color:#0c6b47}
+  .fix p{margin:6px 0 0;font-size:11.4px;line-height:1.5;color:#3f5a4d}
+  .lane-label{position:absolute;font-size:12px;font-weight:750;color:#4e5d6c;text-align:right}
+  .lane-note{position:absolute;font-size:10.8px;color:#8b98a5}
+  .timeline-note{position:absolute;font-size:11.5px;line-height:1.4;color:#4d5c6b}
+  .timeline-note b{color:#223140}
+  .axis-label{position:absolute;font-size:11px;color:#7d8b99;text-align:center;white-space:nowrap}
+  .chips{position:absolute;display:flex;gap:12px}
+  .chip{border:1px solid #dfe7f0;border-radius:11px;background:#fff;padding:11px 13px;width:398px}
+  .chip b{display:block;font-size:12.5px;font-weight:800;color:#263645;margin-bottom:4px}
+  .chip span{font-size:11.2px;line-height:1.5;color:#627180}
+  .chip code{font-family:"SF Mono",Menlo,monospace;font-size:10.4px;background:#eff3f8;border-radius:4px;padding:1px 4px;color:#334456}
+  .footer{position:absolute;left:60px;right:60px;top:2656px;display:flex;justify-content:space-between;align-items:center;
+    font-size:12px;color:#7b8a98}
+  .footer b{color:#334456}
+  svg#arrows{position:absolute;inset:0;width:1800px;height:2920px;z-index:3;pointer-events:none}
+  .pill{position:absolute;z-index:6;font-size:10.5px;font-weight:700;padding:3px 7px;border-radius:999px;border:1px solid}
+  .pill.blue{background:#eef5ff;border-color:#c9dcfb;color:#245fbe}
+  .pill.purple{background:#f4f0ff;border-color:#d8cffa;color:#5a40c4}
+  .pill.red{background:#fff0f0;border-color:#f1c2c2;color:#a3272b}
+  .pill.green{background:#edf9f2;border-color:#bce5cd;color:#0b6b46}
+  .pill.gray{background:#fff;border-color:#dbe3ec;color:#5f6e7c}
+</style>
+</head>
+<body>
+<div id="canvas">
+  <div class="brand">MEETCLIP · 发布会直播采集</div>
+  <h1>一条直播，两条链路：<em>采集没断，播放器断了</em></h1>
+  <p class="lede">发布会直播从 B 站取流到截图/转写，再通过本地 HLS 回到播放器。这次事故不是“流没了”，<br>
+    是播放器停在 00:20，而采集端一直写到了 05:52。下面把现状、事故和修复放在同一张图里。</p>
+  <div class="ref">记录 <b>b3b8aa7fe002</b> · TGA 颁奖 · <span class="mono">2026-12-11 11:59:26 → 12:05:17</span> · 工作库「工作」</div>
+  <div class="legend">
+    <span><i class="dot blue"></i>采集链路</span>
+    <span><i class="dot purple"></i>播放链路</span>
+    <span><i class="dot red"></i>控制 / 过去的问题</span>
+    <span><i class="dot green"></i>修复点</span>
+    <span><i class="dot gray"></i>未改动</span>
+  </div>
+
+  <!-- ================= 01 现状 ================= -->
+  <div class="panel" style="top:214px;height:960px"></div><div class="content">
+    <div class="sec-no" style="top:238px">01 / AS-IS</div>
+    <div class="sec-title" style="top:262px">现在的架构</div>
+    <div class="sec-sub" style="top:298px;font-size:12.5px">采集、播放、状态都挤在同一个 <b>recording</b> 上；播放器坏了，界面不知道。</div>
+    <div class="tag red" style="top:250px">6 个断点</div>
+
+    <div class="colhead" style="left:70px;top:324px;font-size:10.5px"><b>前端</b> · DSH Web GUI（React）</div>
+    <div class="colhead" style="left:520px;top:324px;font-size:10.5px"><b>Host</b> · Node 同源代理</div>
+    <div class="colhead" style="left:720px;top:324px;font-size:10.5px"><b>后端</b> · FastAPI :8321</div>
+    <div class="colhead" style="left:1250px;top:324px;font-size:10.5px"><b>数据与外部</b></div>
+
+    <!-- 前端 -->
+    <div class="node blue" style="left:70px;top:340px;width:420px;height:66px">
+      <h3>记录列表 · RecordsBrowser</h3>
+      <p>状态「采集中」+ 墙钟 <span class="mono">01:19</span>（从 started_at 每秒加）</p>
+    </div>
+    <div class="node blue" style="left:70px;top:420px;width:420px;height:88px">
+      <h3>详情页 · SessionDetail</h3>
+      <p>顶部胶囊 <span class="mono">00:20</span>（取播放器 currentTime）· 播放条 <span class="mono">00:20 · LIVE</span><br>
+      按钮：开始 / 停止 / <b>立即重连</b> / 继续录制</p>
+    </div>
+    <div class="node purple" style="left:70px;top:522px;width:420px;height:76px">
+      <h3>hls.js 播放器</h3>
+      <p>只对 fatal error 重试；<b>没有“时间不走”的看门狗</b>。<br>
+      暂停、卡住、落后 1 分钟，都不会提示。</p>
+    </div>
+    <div class="node blue" style="left:70px;top:612px;width:420px;height:66px">
+      <h3>SSE + 25s 快照</h3>
+      <p>status · live_media · progress · motion · transcript</p>
+    </div>
+    <div class="node blue" style="left:70px;top:692px;width:420px;height:66px">
+      <h3>操作入口</h3>
+      <p>开始 / 停止 / 立即重连 / 继续录制</p>
+    </div>
+
+    <!-- Host -->
+    <div class="node hostnode" style="left:520px;top:340px;width:170px;height:80px">
+      <h3>DSH Host 代理</h3>
+      <p><span class="mono">/meetclip/api/*</span><br>→ 127.0.0.1:8321</p>
+    </div>
+    <div class="node hostnode" style="left:520px;top:436px;width:170px;height:76px">
+      <h3>注入凭证</h3>
+      <p>x-meetclip-token<br>浏览器不接触 token</p>
+    </div>
+    <div class="node hostnode" style="left:520px;top:528px;width:170px;height:66px">
+      <h3>后端生命周期</h3>
+      <p>attach / spawn<br>重启与日志</p>
+    </div>
+    <div class="node hostnode" style="left:520px;top:612px;width:170px;height:66px">
+      <h3>SSE / Range</h3>
+      <p>透传，不缓冲<br>媒体可 seek</p>
+    </div>
+
+    <!-- 后端 -->
+    <div class="node blue" style="left:720px;top:340px;width:500px;height:66px">
+      <h3>FastAPI 路由</h3>
+      <p>sessions · files · events · auth（同源代理后）</p>
+    </div>
+    <div class="node blue" style="left:720px;top:420px;width:500px;height:60px">
+      <h3>调度器</h3>
+      <p><span class="mono">task_queue</span> · 单处理槽 · 持久化 FIFO</p>
+    </div>
+    <div class="node blue" style="left:720px;top:494px;width:500px;height:76px">
+      <h3>CaptureTask · <span class="mono">_live_capture</span></h3>
+      <p>取流 → 录一段 → 掉线续录；状态快照 + 事件队列</p>
+    </div>
+    <div class="node blue" style="left:720px;top:584px;width:500px;height:86px">
+      <h3>ffmpeg · 1 个进程</h3>
+      <p>TS 落盘 + HLS 分片 + 2fps 检测画面 + 原图 MJPEG + 16k 音频</p>
+    </div>
+    <div class="node blue" style="left:720px;top:684px;width:500px;height:66px">
+      <h3>画面 / 音频 / ASR 线程</h3>
+      <p>变化检测截图 · VAD 切块 · 云端 / 本地转写</p>
+    </div>
+    <div class="node blue" style="left:720px;top:768px;width:500px;height:62px">
+      <h3>文件服务</h3>
+      <p>m3u8 注入 token · mp4 走 307 Range</p>
+    </div>
+
+    <!-- 数据 -->
+    <div class="node purple" style="left:1250px;top:340px;width:470px;height:74px">
+      <h3>live/index.m3u8 + seg_*.ts</h3>
+      <p>ffmpeg 每 2–3 秒原子重写；播放器持续轮询这一份清单</p>
+    </div>
+    <div class="node blue" style="left:1250px;top:428px;width:470px;height:62px">
+      <h3>media.part01…05.ts</h3>
+      <p>结束拼成 media.mp4 · 这次 112 MB</p>
+    </div>
+    <div class="node blue" style="left:1250px;top:504px;width:470px;height:66px">
+      <h3>shots/ · preview.jpg · zhibo.db</h3>
+      <p>截图 / 预览 / 转写 / 记录状态</p>
+    </div>
+    <div class="node blue" style="left:1250px;top:584px;width:470px;height:62px">
+      <h3>B站房间 API + 直播 CDN</h3>
+      <p>原画流优先；未登录回退 yt-dlp 兼容流</p>
+    </div>
+    <div class="node blue" style="left:1250px;top:660px;width:470px;height:62px">
+      <h3>云端 ASR / 纪要</h3>
+      <p>MiMo 转写 · 结束后生成 AI 纪要</p>
+    </div>
+
+    <!-- 问题 legend -->
+    <div class="issue" style="left:70px;top:864px;width:510px">
+      <div class="no">1</div><h4>状态单源：LIVE = recording</h4>
+      <p>「采集中」「LIVE」只看后端是否在录。暂停、卡死、落后都算直播中；截图里播放器明明已暂停，仍写着 LIVE。</p>
+    </div>
+    <div class="issue" style="left:610px;top:864px;width:510px">
+      <div class="no">2</div><h4>两个时钟：01:19 vs 00:20</h4>
+      <p>列表用开录墙钟，详情胶囊用播放器 currentTime。同一屏两个“直播进度”，差 59 秒。</p>
+    </div>
+    <div class="issue" style="left:1150px;top:864px;width:510px">
+      <div class="no">3</div><h4>重连错位：按钮打的是采集</h4>
+      <p>「立即重连」调 <span class="mono">force_reconnect</span>，重启 ffmpeg；播放器卡住时点它，只会把播放清单再改一次。</p>
+    </div>
+    <div class="issue" style="left:70px;top:996px;width:510px">
+      <div class="no">4</div><h4>清单变形：续录把序号翻倍</h4>
+      <p>续录时 <span class="mono">start_number=已有片数</span>，ffmpeg 又叠加一次：6→14→16→20→36，媒体序列 0→18。</p>
+    </div>
+    <div class="issue" style="left:610px;top:996px;width:510px">
+      <div class="no">5</div><h4>点击冲突：开声音 = 暂停</h4>
+      <p>静音兜底“点哪都开声音”和画面“点一下暂停”同时生效；用户点画面想开声音，画面却停住。</p>
+    </div>
+    <div class="issue" style="left:1150px;top:996px;width:510px">
+      <div class="no">6</div><h4>播放器裸奔：卡住不报警</h4>
+      <p>hls.js 只有 fatal error 才重试；currentTime 停住但没有 error 时，界面完全看不出来。</p>
+    </div>
+  </div>
+
+  <!-- ================= 02 事故 ================= -->
+  <div class="panel" style="top:1194px;height:430px"></div><div class="content">
+    <div class="sec-no" style="top:1214px">02 / INCIDENT</div>
+    <div class="sec-title" style="top:1236px">这次事故：采集 5:52 没断，播放器停在 00:20</div>
+    <div class="sec-sub" style="top:1278px">第一次点「立即重连」发生在开录约 21 秒时；播放器停在 00:20 再没前进，采集继续写到 352 秒。</div>
+    <div class="tag red" style="top:1230px">不是断流</div>
+
+    <div class="lane-label" style="left:60px;top:1336px;width:110px">采集（后端）</div>
+    <div class="lane-note" style="left:60px;top:1358px;width:110px">ffmpeg · 5 个 part</div>
+    <div class="lane-label" style="left:60px;top:1438px;width:110px">播放（前端）</div>
+    <div class="lane-note" style="left:60px;top:1460px;width:110px">你看到的那一帧</div>
+
+    <!-- capture bar -->
+    <div style="position:absolute;left:200px;top:1346px;width:1490px;height:34px;border-radius:9px;
+      background:linear-gradient(90deg,#1a9b68,#41b886);box-shadow:0 4px 10px rgba(26,155,104,.2)"></div>
+    <div style="position:absolute;left:218px;top:1356px;font-size:11.5px;color:#fff;font-weight:700">
+      ffmpeg 一直在写 · 352.4s · 112MB · part01–05 · 手动重连 4 次
+    </div>
+    <!-- manual reconnect ticks -->
+    <div style="position:absolute;left:291px;top:1336px;width:2px;height:54px;background:#e08a18"></div>
+    <div style="position:absolute;left:299px;top:1336px;width:2px;height:54px;background:#e08a18"></div>
+    <div style="position:absolute;left:309px;top:1336px;width:2px;height:54px;background:#e08a18"></div>
+    <div style="position:absolute;left:397px;top:1336px;width:2px;height:54px;background:#e08a18"></div>
+    <div class="callout red" style="left:300px;top:1302px;font-size:10.5px">你连续点了 4 次「立即重连」· <span class="mono">11:59:47–12:00:13</span></div>
+
+    <!-- player bar -->
+    <div style="position:absolute;left:200px;top:1444px;width:84px;height:34px;border-radius:9px 0 0 9px;background:#7857f5"></div>
+    <div style="position:absolute;left:284px;top:1444px;width:436px;height:34px;border-radius:0;background:repeating-linear-gradient(90deg,#f6c9cb 0 10px,#fff 10px 17px)"></div>
+    <div style="position:absolute;left:284px;top:1444px;width:436px;height:34px;border:1px dashed #e38b8f;border-radius:0"></div>
+    <div style="position:absolute;left:640px;top:1444px;width:70px;height:34px;border-radius:0 9px 9px 0;background:#b9a6ff;opacity:.8"></div>
+    <div style="position:absolute;left:288px;top:1452px;font-size:11px;font-weight:800;color:#a3272b">停在 00:20</div>
+    <div style="position:absolute;left:520px;top:1452px;font-size:11px;font-weight:700;color:#8f2529">未前进 · 仍显示 LIVE</div>
+    <div style="position:absolute;left:648px;top:1452px;font-size:10.5px;font-weight:700;color:#4d3798">重新起播</div>
+
+    <!-- marker at screenshot -->
+    <div style="position:absolute;left:534px;top:1320px;width:2px;height:182px;background:#d93a3f"></div>
+    <div class="callout red" style="left:446px;top:1490px;width:180px">你截图那一刻：<br>顶部 00:20 / 列表 01:19</div>
+    <div style="position:absolute;left:640px;top:1320px;width:2px;height:182px;background:#9478ff"></div>
+    <div class="callout gray" style="left:1120px;top:1302px;width:250px;font-size:10.5px">12:01 左右你说「现在又好了」：<br>应该是播放器重新起播，采集没重启</div>
+
+    <!-- axis -->
+    <div style="position:absolute;left:200px;top:1526px;width:1490px;height:1px;background:#dbe3ec"></div>
+    <div class="axis-label" style="left:160px;top:1538px;width:80px">11:59:26</div>
+    <div class="axis-label" style="left:238px;top:1536px;width:110px">11:59:47 · <span style="color:#a3272b">第一次重连</span></div>
+    <div class="axis-label" style="left:495px;top:1538px;width:80px">12:00:45</div>
+    <div class="axis-label" style="left:600px;top:1538px;width:80px">12:01:10</div>
+    <div class="axis-label" style="left:1630px;top:1538px;width:80px">12:05:17</div>
+    <div class="timeline-note" style="left:200px;top:1588px;width:1490px;text-align:center">
+      <b>结论：</b>采集链路全程健康（日志 <span class="mono">reconnects: 0</span>、手动 stop、112 MB 成片）；播放链路在第一次重连后停住。
+    </div>
+  </div>
+
+  <!-- ================= 03 修复后 ================= -->
+  <div class="panel" style="top:1644px;height:1000px"></div><div class="content">
+    <div class="sec-no" style="top:1668px;color:var(--green)">03 / TO-BE</div>
+    <div class="sec-title" style="top:1692px">修复后的架构</div>
+    <div class="sec-sub" style="top:1724px;font-size:12.5px">采集归采集、播放归播放；谁坏了修谁。灰色不变，绿色为改动。</div>
+    <div class="tag green" style="top:1680px">6 个修复点</div>
+
+    <div class="colhead" style="left:70px;top:1752px;font-size:10.5px"><b>前端</b> · 状态机 + 看门狗</div>
+    <div class="colhead" style="left:520px;top:1752px;font-size:10.5px"><b>Host</b> · 不变</div>
+    <div class="colhead" style="left:720px;top:1752px;font-size:10.5px"><b>后端</b> · 健康状态 + 稳定清单</div>
+    <div class="colhead" style="left:1250px;top:1752px;font-size:10.5px"><b>数据与外部</b> · 不变</div>
+
+    <!-- 前端 -->
+    <div class="node green" style="left:70px;top:1770px;width:420px;height:62px">
+      <h3>记录列表</h3>
+      <p>「已录 <span class="mono">01:19</span>」· 采集时钟，不再暗示画面在播</p>
+    </div>
+    <div class="node green" style="left:70px;top:1848px;width:420px;height:96px">
+      <h3>详情页</h3>
+      <p>顶部「已录 <span class="mono">01:45</span>」· 播放条「<span class="mono">00:20</span> · 落后 <span class="mono">01:25</span>」<br>
+      暂停 / 卡住 / 直播中，一眼分清</p>
+    </div>
+    <div class="node green" style="left:70px;top:1960px;width:420px;height:74px">
+      <h3>播放状态机 · liveStatus</h3>
+      <p>直播中 / 已暂停 / 缓冲 / 卡住恢复 / 出错 / 采集已停止</p>
+    </div>
+    <div class="node green" style="left:70px;top:2050px;width:420px;height:78px">
+      <h3>hls.js + 看门狗</h3>
+      <p>8 秒没有新进展 → 重建实例 → 跳直播最新<br>页面后台 / 暂停 / seek 不误触发</p>
+    </div>
+    <div class="node green" style="left:70px;top:2144px;width:420px;height:66px">
+      <h3>采集健康 + SSE</h3>
+      <p><span class="mono">last_frame_at</span> · <span class="mono">live_media_time</span> · <span class="mono">stalled</span></p>
+    </div>
+    <div class="node green" style="left:70px;top:2226px;width:420px;height:66px">
+      <h3>操作分工</h3>
+      <p>回到直播（播放器）· 重连采集（仅采集真卡 30s）</p>
+    </div>
+
+    <!-- Host 不变 -->
+    <div class="node hostnode dim" style="left:520px;top:1770px;width:170px;height:72px">
+      <h3>DSH Host 代理</h3>
+      <p><span class="mono">/meetclip/api/*</span><br>token · SSE · Range</p>
+    </div>
+    <div class="node hostnode dim" style="left:520px;top:1866px;width:170px;height:66px">
+      <h3>后端生命周期</h3>
+      <p>attach / spawn<br>重启与日志</p>
+    </div>
+    <div class="node hostnode dim" style="left:520px;top:1980px;width:170px;height:66px">
+      <h3>SSE / 快照</h3>
+      <p>健康字段随快照下发</p>
+    </div>
+
+    <!-- 后端 -->
+    <div class="node green" style="left:720px;top:1770px;width:500px;height:62px">
+      <h3><span class="mono">/api/sessions/:id</span> · <span class="mono">/live-media</span></h3>
+      <p>快照带 <b>live.health</b>：最后画面时间、最新分片、采集是否卡住</p>
+    </div>
+    <div class="node dim blue" style="left:720px;top:1850px;width:500px;height:58px">
+      <h3>调度器</h3>
+      <p><span class="mono">task_queue</span> · 单处理槽 · 持久化 FIFO</p>
+    </div>
+    <div class="node green" style="left:720px;top:1922px;width:500px;height:74px">
+      <h3>CaptureTask + health tick</h3>
+      <p>每秒记录 <span class="mono">last_frame_at</span>；<b>采集健康与播放健康分开上报</b></p>
+    </div>
+    <div class="node green" style="left:720px;top:2010px;width:500px;height:88px">
+      <h3>ffmpeg · 稳定 HLS</h3>
+      <p>续录 <span class="mono">start_number=0</span>，清单只追加：新片接在旧片后面，<br>
+      <span class="mono">MEDIA-SEQUENCE</span> 保持 0；播放器不用重新认识整条清单</p>
+    </div>
+    <div class="node dim blue" style="left:720px;top:2112px;width:500px;height:62px">
+      <h3>画面 / 音频 / ASR 线程</h3>
+      <p>变化检测截图 · VAD 切块 · 云端 / 本地转写</p>
+    </div>
+    <div class="node dim blue" style="left:720px;top:2190px;width:500px;height:58px">
+      <h3>文件服务</h3>
+      <p>m3u8 注入 token · mp4 走 307 Range</p>
+    </div>
+
+    <!-- 数据 -->
+    <div class="node green" style="left:1250px;top:1770px;width:470px;height:74px">
+      <h3>live/index.m3u8 + seg_*.ts</h3>
+      <p>只追加，不改旧条目；媒体序列不变，播放器身份稳定</p>
+    </div>
+    <div class="node dim blue" style="left:1250px;top:1858px;width:470px;height:62px">
+      <h3>media.part01…05.ts</h3>
+      <p>结束拼成 media.mp4 · 录制数据不动</p>
+    </div>
+    <div class="node dim blue" style="left:1250px;top:1934px;width:470px;height:66px">
+      <h3>shots/ · preview.jpg · zhibo.db</h3>
+      <p>截图 / 预览 / 转写 / 记录状态</p>
+    </div>
+    <div class="node dim blue" style="left:1250px;top:2014px;width:470px;height:62px">
+      <h3>B站房间 API + 直播 CDN</h3>
+      <p>原画流优先；未登录回退 yt-dlp 兼容流</p>
+    </div>
+    <div class="node dim blue" style="left:1250px;top:2090px;width:470px;height:62px">
+      <h3>云端 ASR / 纪要</h3>
+      <p>MiMo 转写 · 结束后生成 AI 纪要</p>
+    </div>
+
+    <!-- 修复 legend -->
+    <div class="fix" style="left:70px;top:2326px;width:510px">
+      <div class="no">1</div><h4>状态分离</h4>
+      <p>采集状态（后端）与播放状态（video 元素）分两路；LIVE 有明确条件，不再是 recording 的同义词。</p>
+    </div>
+    <div class="fix" style="left:610px;top:2326px;width:510px">
+      <div class="no">2</div><h4>统一时钟</h4>
+      <p>列表与顶部只显示“已录”；播放条单独显示播放位置和落后秒数，不再互相冒充。</p>
+    </div>
+    <div class="fix" style="left:1150px;top:2326px;width:510px">
+      <div class="no">3</div><h4>播放器自愈</h4>
+      <p>8 秒没有时间前进就重建 hls.js 并跳最新；60 秒内最多 2 次，失败才让人工介入。</p>
+    </div>
+    <div class="fix" style="left:70px;top:2458px;width:510px">
+      <div class="no">4</div><h4>重连分工</h4>
+      <p>播放卡住 →「回到直播」，不碰 ffmpeg；采集连续 30 秒没新数据，才出现「重连采集」。</p>
+    </div>
+    <div class="fix" style="left:610px;top:2458px;width:510px">
+      <div class="no">5</div><h4>清单稳定</h4>
+      <p>续录从 0 编号，ffmpeg 自动接在已有片数后；集成测试断言媒体序列不跳、新片编号连续。</p>
+    </div>
+    <div class="fix" style="left:1150px;top:2458px;width:510px">
+      <div class="no">6</div><h4>交互修正</h4>
+      <p>只保留「开启声音」按钮；点画面只切暂停；空格暂停给提示，不再“悄悄停住”。</p>
+    </div>
+  </div>
+
+  <!-- 改动落点 -->
+
+  <svg id="arrows">
+    <defs>
+      <marker id="arrow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f6fed"/></marker>
+      <marker id="arrow-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7857f5"/></marker>
+      <marker id="arrow-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d93a3f"/></marker>
+      <marker id="arrow-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#138a5b"/></marker>
+      <marker id="arrow-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9aa7b4"/></marker>
+    </defs>
+
+    <!-- 现状：snapshot -->
+    <path d="M690,380 H720" fill="none" stroke="#9aa7b4" stroke-width="2" marker-end="url(#arrow-gray)"/>
+    <path d="M520,374 H490" fill="none" stroke="#9aa7b4" stroke-width="2" marker-end="url(#arrow-gray)"/>
+    <!-- 现状：SSE -->
+    <path d="M1080,494 V406" fill="none" stroke="#2f6fed" stroke-width="2" marker-end="url(#arrow-blue)"/>
+    <path d="M720,380 H700 V645 H690" fill="none" stroke="#2f6fed" stroke-width="2" marker-end="url(#arrow-blue)"/>
+    <path d="M520,645 H490" fill="none" stroke="#2f6fed" stroke-width="2" marker-end="url(#arrow-blue)"/>
+    <!-- 现状：B站 -> CaptureTask -->
+    <path d="M1250,615 H1232 V532 H1220" fill="none" stroke="#2f6fed" stroke-width="2.4" marker-end="url(#arrow-blue)"/>
+    <!-- 现状：CaptureTask -> ffmpeg -->
+    <path d="M970,570 V584" fill="none" stroke="#2f6fed" stroke-width="2" marker-end="url(#arrow-blue)"/>
+    <!-- 现状：ffmpeg -> HLS -->
+    <path d="M1220,600 H1244 V377 H1250" fill="none" stroke="#7857f5" stroke-width="2.4" marker-end="url(#arrow-purple)"/>
+    <!-- 现状：ffmpeg -> readers -->
+    <path d="M1080,670 V684" fill="none" stroke="#2f6fed" stroke-width="2" marker-end="url(#arrow-blue)"/>
+    <!-- 现状：HLS -> file service -->
+    <path d="M1250,390 H1236 V799 H1220" fill="none" stroke="#7857f5" stroke-width="2" marker-end="url(#arrow-purple)"/>
+    <!-- 现状：file service -> Host -> player -->
+    <path d="M720,799 H710 V560 H690" fill="none" stroke="#7857f5" stroke-width="2" marker-end="url(#arrow-purple)"/>
+    <path d="M520,560 H490" fill="none" stroke="#7857f5" stroke-width="2" marker-end="url(#arrow-purple)"/>
+    <!-- 现状：错误的重连路径 -->
+    <path d="M490,725 H505 V800 H705 V400 H720" fill="none" stroke="#d93a3f" stroke-width="2.4" stroke-dasharray="7 5" marker-end="url(#arrow-red)"/>
+    <path d="M860,406 V494" fill="none" stroke="#d93a3f" stroke-width="2.4" stroke-dasharray="7 5" marker-end="url(#arrow-red)"/>
+
+    <!-- 修复后：health -> Host -> client -->
+    <path d="M720,1980 H700 V2165 H690" fill="none" stroke="#138a5b" stroke-width="2.4" marker-end="url(#arrow-green)"/>
+    <path d="M520,2165 H490" fill="none" stroke="#138a5b" stroke-width="2.4" marker-end="url(#arrow-green)"/>
+    <path d="M1080,1922 V1832" fill="none" stroke="#138a5b" stroke-width="2" marker-end="url(#arrow-green)"/>
+    <!-- 修复后：HLS stable -->
+    <path d="M1220,2030 H1244 V1807 H1250" fill="none" stroke="#138a5b" stroke-width="2.6" marker-end="url(#arrow-green)"/>
+    <path d="M1250,1820 H1236 V2220 H1220" fill="none" stroke="#8f7cf0" stroke-width="2" stroke-dasharray="4 4" marker-end="url(#arrow-purple)"/>
+    <path d="M720,2220 H710 V2100 H690" fill="none" stroke="#8f7cf0" stroke-width="2" stroke-dasharray="4 4" marker-end="url(#arrow-purple)"/>
+    <!-- 修复后：player -> Host -->
+    <path d="M490,2100 H520" fill="none" stroke="#8f7cf0" stroke-width="2" stroke-dasharray="4 4" marker-end="url(#arrow-purple)"/>
+    <!-- 修复后：buttons -->
+    <path d="M490,2259 H505 V2290 H705 V1960 H720" fill="none" stroke="#138a5b" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#arrow-green)"/>
+    <path d="M690,1880 H720" fill="none" stroke="#9aa7b4" stroke-width="2" marker-end="url(#arrow-gray)"/>
+  </svg>
+
+  <!-- 现状问题编号 -->
+  <span class="badge red" style="left:458px;top:404px">1</span>
+  <span class="badge red" style="left:458px;top:338px">2</span>
+  <span class="badge red" style="left:596px;top:784px">3</span>
+  <span class="badge red" style="left:1668px;top:352px">4</span>
+  <span class="badge red" style="left:446px;top:522px">5</span>
+  <span class="badge red" style="left:476px;top:570px">6</span>
+
+  <div class="pill red" style="left:612px;top:808px">POST /reconnect</div>
+
+  <!-- 修复编号 -->
+  <span class="badge green" style="left:458px;top:1968px">1</span>
+  <span class="badge green" style="left:458px;top:1778px">2</span>
+  <span class="badge green" style="left:458px;top:2058px">3</span>
+  <span class="badge green" style="left:458px;top:2234px">4</span>
+  <span class="badge green" style="left:1668px;top:1778px">5</span>
+  <span class="badge green" style="left:458px;top:1858px">6</span>
+
+  <div class="pill green" style="left:604px;top:2234px">仅采集真卡时</div>
+
+  <!-- 改动落点 -->
+  <div style="position:absolute;left:60px;top:2678px;font-size:12px;font-weight:800;letter-spacing:.08em;color:#7b8a98">改动落点 &amp; 验收</div>
+  <div class="chips" style="left:60px;top:2704px">
+    <div class="chip"><b>后端 · capture.py</b><span>续录 <code>start_number=0</code>；快照增加 <code>live.health</code>（最后画面时间 / 最新分片 / 是否卡住）；补 ffmpeg 续录集成测试。</span></div>
+    <div class="chip"><b>前端 · liveStatus.js（新）</b><span>把“直播中 / 已暂停 / 落后 / 卡住”收成纯函数，单测覆盖组合；LIVE 不再等于 recording。</span></div>
+    <div class="chip"><b>前端 · SessionDetail.jsx</b><span>8 秒看门狗、暂停与落后文案、按钮分工、点击开声音不再暂停；重建 hls.js 不碰采集。</span></div>
+    <div class="chip"><b>前端 · RecordsBrowser.jsx</b><span>列表时钟标成“已录”；详情顶部与播放条各用各的时钟，不再互相冒充。</span></div>
+  </div>
+  <div style="position:absolute;left:60px;top:2860px;font-size:11.5px;color:#5f6e7c">
+    <b style="color:#263645">验收：</b>真实直播跑 10 分钟 + 手动重连 3 次 → 播放器不停、采集不断；ffmpeg 续录后媒体序列不跳；暂停 / 切后台 / 拖动进度不误触发看门狗。
+  </div>
+  <div class="footer" style="top:2892px"><span>MeetClip · 发布会直播采集 · 架构诊断</span><b>先修状态与清单，再上自愈；不动已录数据。</b></div>
+
+</div>
+</body>
+</html>

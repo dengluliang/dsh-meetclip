@@ -7,6 +7,19 @@
 - 设置：**设置 → 会摘**
 - 后端是原 macOS 会摘的 fork，基线与改动见 [backend/UPSTREAM.md](backend/UPSTREAM.md)
 
+## 0.9.30 直播播放健康分离、看门狗自愈与 DSH 0.3 准入兼容
+
+发布日期：2026-12-14。
+
+- **现象 1**：升级到 DeepSeek Harness 0.3.0-rc.1 后，会摘面板显示「无法连接插件 Host / 请求来源不被信任」。根因是 DSH 0.2.2-rc.2 起移除了 `connection.requestRejection`，改由 WebServer 在进入路由前按 `auth` 准入并把 Peer 传给 handler；旧守卫调用已删除的 API，抛错后统一回 403。
+- **准入兼容**：`requireBrowser` 改为「收到 Peer 直接放行，旧 Host 才走 `requestRejection`」；全部 Host 路由显式 `auth: 'required'`；`/meetclip/api` 代理抽成可测试的 `makeBackendProxy`。新增 `tests/host-browser-trust.test.mjs` 7 条（现代/旧版 Host、无 connection、代理转发与拒绝），并实测现代 Host 下守卫由 403 回到 null。
+- **现象 2**：直播还在采集时，暂停、卡住或落后十几分钟，播放条一直显示 LIVE。
+- **播放健康**：新增 `client-src/lib/liveStatus.js` 纯函数（落后秒数 = 后端已录进度 − 播放位置；超过 12 秒判落后）与角标：直播中 / 落后 mm:ss / 已暂停 · 落后 / 正在连接 / 画面卡住 / 播放出错；「最新」在落后时变成「回到直播」，只跳播放位置，不重启采集。
+- **看门狗自愈**：前台播放中画面连续 8 秒不前进就重建 hls.js 并续播；30 秒冷却、60 秒窗口最多 2 次，两次仍救不回来交给错误层处理；后台标签页与用户暂停不计入，分片边界的 `playing` 事件不再清零计时。
+- **采集健康分开**：后端快照与每秒 `progress` 事件新增 `health.stalled_seconds` / `stalled_seconds`（最近一帧的墙钟年龄）；连续 15 秒没新画面提示，30 秒才出现「重连采集」，只修录制，不动播放器与已保存内容；原「立即重连」改名「重连采集」。
+- **续录清单身份**：`append_list` 模式 `-start_number` 固定传 0，修复 ffmpeg 二次叠加导致分片编号 0,1,2 → 0,1,2,6、`MEDIA-SEQUENCE` 从 0 跳 3（播放器正在读的清单原地变身份、容易卡在分片边界）。
+- **验证**：`node --test tests/*.test.mjs` **432/432**；`backend/tests/run-all.sh` **34 个文件全 PASS**（`test_live_reconnect` 20 条，含帧龄健康与续录清单连续性）；`build/live-player-e2e.mjs` 真 Chrome + 真 HLS **29/29**（1 项 SKIP：HeadlessChrome 不支持 `requestFullscreen`）。
+
 ## 0.9.29 直播首帧提速、兜底探活与播放器静音
 
 发布日期：2026-12-11。

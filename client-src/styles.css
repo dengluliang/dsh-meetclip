@@ -2831,7 +2831,11 @@ body.mc-pack-reordering * { cursor: grabbing !important; }
 .mc-player-time-current { color: var(--dsw-alias-label-primary); font-weight: 500; }
 .mc-player-time-sep { color: var(--dsw-alias-label-caption); }
 .mc-player-time-total { color: var(--dsw-alias-label-tertiary); }
-.mc-player-live-tag { color: var(--dsw-alias-state-error-primary); font-size: var(--mc-fs-2xs); font-weight: 600; letter-spacing: .04em; }
+.mc-player-live-tag { color: var(--dsw-alias-state-error-primary); font-size: var(--mc-fs-2xs); font-weight: 600; letter-spacing: .04em; margin-left: 2px; }
+/* 播放角标：红=直播中，橙=暂停/落后/恢复，灰=连接中。别让“已暂停”继续穿红色 LIVE 的衣服。 */
+.mc-player-live-tag[data-tone='warn'] { color: var(--dsw-alias-state-warn-primary); }
+.mc-player-live-tag[data-tone='busy'] { color: var(--dsw-alias-label-secondary); }
+.mc-player-live-tag[data-tone='idle'] { color: var(--dsw-alias-label-tertiary); }
 
 /* 倍速：只占一个「1x」小菜单的位置，不再用大输入框。 */
 .mc-player-rate { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; }

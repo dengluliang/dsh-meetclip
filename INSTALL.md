@@ -31,7 +31,7 @@
 
 ## 一、准备
 
-- **DeepSeek Harness** 0.2.x（桌面版或网页版）
+- **DeepSeek Harness** 0.2.x / 0.3.x（桌面版或网页版）
 - **macOS**（当前主要在 macOS 上验证；Windows/Linux 的理论路径已处理，但未实测）
 - 首次安装需要网络（**不需要**预装 Python、Homebrew，也**不需要**能访问 GitHub）
 - 一个 **OpenAI 兼容的模型服务**：Base URL、模型 ID 与 API Key（云识别与 AI 纪要默认沿用同一把 key，也可以各自指向不同服务）

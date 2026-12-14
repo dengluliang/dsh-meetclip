@@ -393,6 +393,7 @@ class CaptureTask:
         self.media_time = 0.0
         self.audio_time = 0.0
         self.asr_time = 0.0
+        self.last_frame_at = time.time()   # 健康探针：最近一次真的收到画面帧的墙钟时间
         self.motion = 0.0
         self.shot_count = 0
         self._warned = set()
@@ -507,13 +508,15 @@ class CaptureTask:
             pass
 
     def force_reconnect(self):
-        """用户在界面上点「立即重连」：不等退避，马上换流续录。"""
+        """用户在界面上点「重连采集」：不等退避，马上换流续录。"""
         if self.capturing:
             self._force_reconnect.set()
             return True
         return False
 
     def snapshot(self):
+        last_frame = float(getattr(self, "last_frame_at", 0) or 0)
+        stalled = max(0.0, time.time() - last_frame) if self.capturing and last_frame else 0.0
         return {
             "recording": self.capturing,
             "processing": not self.capturing,
@@ -530,6 +533,11 @@ class CaptureTask:
             "reconnects": list(self.reconnects),
             "recording_seconds": max(self.media_time, self.audio_time),
             "resume": self.resume,
+            # 采集健康与播放健康分开：前端只在「真的没有新画面」时才提示/允许重连采集。
+            "health": {
+                "last_frame_at": round(last_frame, 3),
+                "stalled_seconds": round(stalled, 1),
+            },
         }
 
     # ----- 生命周期 -----
@@ -683,6 +691,7 @@ class CaptureTask:
                 self._meta(has_video=True, has_audio=True, asr_status="running")
                 self._log("run_start", mode="resume" if self.resume else "live", url=self.url)
                 self.emit("status", text="解析直播流地址")
+                self.last_frame_at = time.time()
                 asr_thread.start()
                 # 直播流可能一直开着却没人说话：起一个兜底的收尾看门狗。
                 self.start_end_watch()
@@ -1072,7 +1081,10 @@ class CaptureTask:
             # 重连时接着写同一个播放列表（不断流），只有第一次才清空目录。
             if hls_append:
                 hls_dir.mkdir(parents=True, exist_ok=True)
-                start_no = len(list(hls_dir.glob("seg_*.ts")))
+                # append_list 模式下 ffmpeg 会把「已有分片数」再加到 start_number 上：
+                # 传 0 才能得到「接在旧片后面」的连续编号，同时保持 MEDIA-SEQUENCE=0。
+                # 传已有片数会让编号翻倍（6→14→16…），并原地改写播放器正在读的清单。
+                start_no = 0
                 hls_flags = "append_list+discont_start+independent_segments+temp_file"
             else:
                 shutil.rmtree(hls_dir, ignore_errors=True)
@@ -1120,6 +1132,8 @@ class CaptureTask:
             self._pending_full = []
             with self._full_lock:
                 self._full_frames = {}
+        if realtime and out_path:
+            self.last_frame_at = time.time()
         fds = tuple(f for f in (w_fd, full_w) if f is not None)
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE if has_v else subprocess.DEVNULL,
                                      stderr=subprocess.PIPE, pass_fds=fds, start_new_session=True)
@@ -1219,8 +1233,11 @@ class CaptureTask:
         now = time.time()
         if force or now - self._last_progress_emit >= 1.0:
             self._last_progress_emit = now
+            last_frame = float(getattr(self, "last_frame_at", 0) or 0)
+            stalled = round(max(0.0, now - last_frame), 1) if self.capturing and last_frame else 0
             self.emit("progress", media_time=max(self.media_time, self.audio_time),
-                      asr_time=self.asr_time, shots=self.shot_count)
+                      asr_time=self.asr_time, shots=self.shot_count,
+                      stalled_seconds=stalled)
 
     # ----- 原分辨率帧（用于保存截图） -----
     def _full_reader(self, fd):
@@ -1320,6 +1337,7 @@ class CaptureTask:
                 self.warn_once("frame", f"截图处理异常：{e}")
 
     def _on_frame(self, rgb, ts):
+        self.last_frame_at = time.time()
         # 分片落盘与画面帧同一路推进：每帧顺带探一次（2fps），把「可播」通知压到
         # 关键帧写完后的半秒内，而不是等下一秒的管道巡检。
         self._announce_live_media()
@@ -1721,7 +1739,7 @@ def stop_capture(sid):
 
 
 def force_reconnect(sid):
-    """界面上点「立即重连」：让正在录的任务马上换流续录。"""
+    """界面上点「重连采集」：让正在录的任务马上换流续录。"""
     t = get_task(sid)
     return bool(t and t.force_reconnect())
 

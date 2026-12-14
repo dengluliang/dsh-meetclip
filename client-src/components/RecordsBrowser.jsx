@@ -555,7 +555,7 @@ function SessionRow({
   if ((session.kind || 'live') !== 'meeting' && session.screenshots) counts.push(`${session.screenshots} 张截图`)
   if (session.marks) counts.push(`${session.marks} 个标记`)
   let meta
-  if (recording && session.started_at) meta = clock(tick / 1000 - session.started_at)
+  if (recording && session.started_at) meta = `已录 ${clock(tick / 1000 - session.started_at)}`
   else if (queued) meta = `排队第 ${queued} 位`
   else if (session.status === 'processing') meta = '正在处理'
   else meta = [

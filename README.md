@@ -30,7 +30,7 @@
 
 ## 系统要求
 
-- DeepSeek Harness 0.2.x（桌面版或网页版）
+- DeepSeek Harness 0.2.x / 0.3.x（桌面版或网页版）
 - macOS（当前主要验证平台；Windows/Linux 的路径已处理但未实测）
 - Node.js 20+（仅开发/构建需要；运行时由 DSH 提供）
 - 首次使用一键自举运行环境：自动下载 `uv` + 独立 CPython 3.12 与采集组件 `yt-dlp`/`ffmpeg`

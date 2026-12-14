@@ -17,6 +17,21 @@ import { ensureWorkspace, workspaceStatus } from './workspace.js'
 const HLS_CLIENT_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../client-hls.js')
 const QRCODE_CLIENT_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../client-qrcode.js')
 
+/**
+ * `/meetclip/api` 前缀路由：旧 Host 走浏览器信任守卫，新 Host 由 WebServer
+ * 准入后把 Peer 传进来（守卫直接放行），再代理到本地 Python 引擎。
+ */
+export function makeBackendProxy(ctx, runtime) {
+  return async (req, res, peer) => {
+    const rejection = requireBrowser(ctx, req, peer)
+    if (rejection) {
+      jsonResponse(res, rejection, { detail: rejection === 401 ? '本地页面会话无效' : '请求来源不被信任' })
+      return
+    }
+    await runtime.backend.forward(req, res)
+  }
+}
+
 export function registerAppRoutes(ctx, runtime) {
   runtime.attach(ctx)
   const definitions = [
@@ -64,13 +79,15 @@ export function registerAppRoutes(ctx, runtime) {
     ctx.effect(() => ctx.webServer.register({
       kind: 'exact',
       path: definition.path,
+      // DSH 0.2.2-rc.2+ 默认即 required；显式写出，避免宿主默认值变化时静默放宽。
+      auth: 'required',
       handler: makeHandler(definition)
     }))
   }
 
   function makeHandler(definition) {
-    return async (req, res) => {
-      const rejection = requireBrowser(ctx, req)
+    return async (req, res, peer) => {
+      const rejection = requireBrowser(ctx, req, peer)
       if (rejection) {
         jsonResponse(res, rejection, { detail: rejection === 401 ? '本地页面会话无效' : '请求来源不被信任' })
         return
