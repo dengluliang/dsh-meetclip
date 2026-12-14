@@ -19,6 +19,7 @@
 - **采集健康分开**：后端快照与每秒 `progress` 事件新增 `health.stalled_seconds` / `stalled_seconds`（最近一帧的墙钟年龄）；连续 15 秒没新画面提示，30 秒才出现「重连采集」，只修录制，不动播放器与已保存内容；原「立即重连」改名「重连采集」。
 - **续录清单身份**：`append_list` 模式 `-start_number` 固定传 0，修复 ffmpeg 二次叠加导致分片编号 0,1,2 → 0,1,2,6、`MEDIA-SEQUENCE` 从 0 跳 3（播放器正在读的清单原地变身份、容易卡在分片边界）。
 - **验证**：`node --test tests/*.test.mjs` **432/432**；`backend/tests/run-all.sh` **34 个文件全 PASS**（`test_live_reconnect` 20 条，含帧龄健康与续录清单连续性）；`build/live-player-e2e.mjs` 真 Chrome + 真 HLS **29/29**（1 项 SKIP：HeadlessChrome 不支持 `requestFullscreen`）。
+- **发布**：已发布 GitHub Release [v0.9.30](https://github.com/dengluliang/dsh-meetclip/releases/tag/v0.9.30)（release id **481020901**、tag 指向提交 `ff93d5d`、3 个资产；安装包 796,346 B、sha256 `58d0659e…a89c8`，feed 校验一致）。
 
 ## 0.9.29 直播首帧提速、兜底探活与播放器静音
 
