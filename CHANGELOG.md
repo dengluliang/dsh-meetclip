@@ -16,6 +16,7 @@
 - `capture.py` 直播入口按平台分派，ffmpeg 的 Referer / UA 也按平台切换；新增记录写入 `platform=douyin`，默认标题「抖音直播」，短链存 canonical URL；链接视频预读遇到抖音直播会提示去「发布会直播」入口。
 - 修复续录时云端转写整表替换导致旧转写丢失（`cloud_transcription.begin(..., append=True)` 保留旧转写、只追加新片段），并修复 `meetclip_records get` 在 `transcript_has_more=false` 时返回 `next: undefined` 导致工具输出无效的问题。
 - 验证：`node --test tests/*.test.mjs` 435/435；`backend/tests/run-all.sh` 35 个文件全 PASS；真实在播抖音直播间完成预检 → 录制 221.5s → 转写 19 段 / 截图 49 张 → stop → `media.mp4` 可播放；续录复验旧转写保留并追加。
+- **发布**：已发布 GitHub Release [v0.9.31](https://github.com/dengluliang/dsh-meetclip/releases/tag/v0.9.31)（release id **495687799**、tag 指向提交 `9c12b3f`、3 个资产；安装包 808,107 B、sha256 `7b899534…41c5`，feed 校验一致）。
 
 ## 0.9.30 直播播放健康分离、看门狗自愈与 DSH 0.3 准入兼容
 
