@@ -81,6 +81,20 @@ def cookie_header() -> str:
     )
 
 
+def live_ttwid() -> str:
+    """直播接口只发送 ttwid：实测带全量 Cookie 会拿到 HTTP 200 空响应。"""
+    fallback = ""
+    for cookie in _load_jar():
+        if cookie.name != "ttwid" or not cookie.value:
+            continue
+        domain = str(cookie.domain or "").lstrip(".").lower()
+        if domain == "live.douyin.com":
+            return cookie.value
+        if domain == "douyin.com" and not fallback:
+            fallback = cookie.value
+    return fallback
+
+
 def _http_get(url: str, referer: str = "https://www.douyin.com/") -> str:
     headers = {
         "User-Agent": MOBILE_UA,

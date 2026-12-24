@@ -1,4 +1,4 @@
-"""采集引擎：B站直播下载、本地导入、截图检测、ASR 转写管线。
+"""采集引擎：B站 / 抖音直播下载、本地导入、截图检测、ASR 转写管线。
 
 设计原则（来自 PRD）：保存优先 > 实时完美。任何异常先落盘已采集内容。
 """
@@ -25,6 +25,7 @@ import asr_engines
 import asr_languages
 import cloud_transcription
 import bilibili
+import douyin_live
 import minutes
 import platform_errors
 import scheduler
@@ -136,7 +137,8 @@ def check_bilibili_live(url: str):
     """直播状态与原始房间元数据，供发布会和视频预览共用。"""
     room_id = parse_bilibili_room(url)
     if not room_id:
-        return {"ok": False, "status": "invalid", "message": "无法解析的链接，请输入 B站直播链接（live.bilibili.com/房间号）"}
+        return {"ok": False, "status": "invalid",
+                "message": "无法解析的链接，请输入 B站或抖音直播链接（live.bilibili.com/房间号 或 live.douyin.com/房间号）"}
     try:
         api = f"https://api.live.bilibili.com/room/v1/Room/get_info?room_id={room_id}"
         req = urllib.request.Request(api, headers={"User-Agent": "Mozilla/5.0", "Referer": bilibili.REFERER})
@@ -196,6 +198,25 @@ def preview_bilibili_live(url: str):
     except Exception:
         pass
     return result
+
+
+def live_platform(url: str) -> str:
+    """直播入口的平台：抖音直播直链/短链走 douyin，其余沿用 B 站的链路。"""
+    return "douyin" if douyin_live.looks_like_live_url(url or "") else "bilibili"
+
+
+def check_live(url: str) -> dict:
+    """直播预检按平台分派；结果结构与 check_bilibili_live 一致。"""
+    if live_platform(url) == "douyin":
+        return douyin_live.check_live(url)
+    return check_bilibili_live(url)
+
+
+def preview_live(url: str) -> dict:
+    """直播卡片预读按平台分派；抖音的 check_live 已带齐标题/主播/封面。"""
+    if live_platform(url) == "douyin":
+        return douyin_live.check_live(url)
+    return preview_bilibili_live(url)
 
 
 # ---------- 采集任务 ----------
@@ -791,11 +812,23 @@ class CaptureTask:
     def _stream_live(self) -> bool:
         """还开播吗？判断不了时按"还在播"处理，交给重试逻辑，避免误停。"""
         try:
-            result = check_bilibili_live(self.url or "")
+            result = check_live(self.url or "")
         except Exception:
             return True
         status = result.get("status")
         return status in ("live", "unreachable", "invalid")
+
+    def _live_request_headers(self):
+        """录流 / 探画幅时给 ffmpeg 的 UA 和请求头，按直播平台切换。"""
+        if live_platform(self.url or "") == "douyin":
+            user_agent, referer = douyin_live.UA, douyin_live.REFERER
+        else:
+            user_agent, referer = bilibili.UA, bilibili.REFERER
+        headers = f"Referer: {referer}\r\n"
+        cookie = (getattr(self, "headers", None) or {}).get("cookie")
+        if cookie:
+            headers += f"Cookie: {cookie}\r\n"
+        return user_agent, headers
 
     def _live_capture(self, d: Path):
         """反复「取流 → 录一段 → 掉线再取流」，直到手动停止或直播结束。"""
@@ -963,6 +996,11 @@ class CaptureTask:
     def _resolve_stream(self):
         """优先：Chrome 登录态 + B站原画 FLV/AVC；失败回退 yt-dlp（匿名最高 720P）。"""
         warn = ""
+        if live_platform(self.url or "") == "douyin":
+            info = douyin_live.get_stream(self.url or "")
+            self.headers = {"cookie": douyin_live.cookie_header()}
+            self._url_expires = info.get("expires_at") or douyin_live.expires_at(info.get("url") or "")
+            return info["url"], info.get("quality") or "直播"
         room = parse_bilibili_room(self.url)
         if room:
             try:
@@ -1067,11 +1105,8 @@ class CaptureTask:
     def _pipeline(self, src, out_path, has_v, has_a, realtime, hls_dir=None, hls_append=False):
         cmd = [DEPS["ffmpeg"], "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
         if realtime:
-            hdr = "Referer: https://live.bilibili.com/\r\n"
-            ck = (getattr(self, "headers", None) or {}).get("cookie")
-            if ck:
-                hdr += f"Cookie: {ck}\r\n"
-            cmd += ["-user_agent", bilibili.UA, "-headers", hdr,
+            ua, hdr = self._live_request_headers()
+            cmd += ["-user_agent", ua, "-headers", hdr,
                     "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10"]
         cmd += ["-fflags", "+genpts", "-i", src]
         if out_path:
@@ -1401,11 +1436,8 @@ class CaptureTask:
         try:
             cmd = [DEPS["ffmpeg"], "-hide_banner", "-nostdin"]
             if realtime:
-                hdr = "Referer: https://live.bilibili.com/\r\n"
-                ck = (getattr(self, "headers", None) or {}).get("cookie")
-                if ck:
-                    hdr += f"Cookie: {ck}\r\n"
-                cmd += ["-user_agent", bilibili.UA, "-headers", hdr, "-t", "0.1"]
+                ua, hdr = self._live_request_headers()
+                cmd += ["-user_agent", ua, "-headers", hdr, "-t", "0.1"]
             cmd += ["-i", src]
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
             m = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", r.stderr)
@@ -1616,7 +1648,8 @@ class CaptureTask:
         if self.engine_config["provider"] != "local":
             if self._cloud_run is None:
                 self._cloud_run = cloud_transcription.begin(self.sid, self.engine_config,
-                                                            {"language": self.language})
+                                                            {"language": self.language},
+                                                            append=self.resume)
             row = cloud_transcription.save_chunk(self.sid, self._cloud_run, start, audio.astype(np.float32) / 32768)
             self._asr_q.put(row["chunk_id"])
         else:

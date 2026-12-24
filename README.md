@@ -3,13 +3,13 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-black.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/dengluliang/dsh-meetclip?display_name=tag)](https://github.com/dengluliang/dsh-meetclip/releases)
 
-把直播、视频和会议变成可检索、可回看的本地资料库：在 DeepSeek Harness（DSH）里采集 B 站直播、导入视频链接或本地录音，做云端转写、边看边写 Markdown 笔记，并让 Agent 用 `meetclip_*` 工具检索、整理、生成 AI 纪要。0.9.0 起还可以在应用内检查并自动更新。
+把直播、视频和会议变成可检索、可回看的本地资料库：在 DeepSeek Harness（DSH）里采集 B 站 / 抖音直播、导入视频链接或本地录音，做云端转写、边看边写 Markdown 笔记，并让 Agent 用 `meetclip_*` 工具检索、整理、生成 AI 纪要。0.9.0 起还可以在应用内检查并自动更新。
 
 ![会摘首页](docs/assets/home-wall-preview.png)
 
 ## 功能
 
-- **三种采集**：B 站直播（边录边转写）、视频链接（B 站 / YouTube 等）、本地会议音视频。
+- **三种采集**：B 站 / 抖音直播（边录边转写；抖音暂限普通单路直播，支持 `live.douyin.com` 直链和 v.douyin.com 直播短链）、视频链接（B 站 / YouTube 等）、本地会议音视频。
 - **批量会议导入**：会议录音页可一次选择或拖入多段音频/视频（含 mkv/flv），逐条转写；2 个及以上自动收进一个卡包，单文件仍按单条记录导入。
 - **时间戳转写**：云端 ASR，转写行带时间码和发言人；默认按中文转写（设置 → 模型可改，单条可选「自动识别」），鼠标点任意时间戳即可跳转播放。
 - **边看边记**：截图、Markdown 笔记、待办；记录、笔记和截图都在本地资料库。不再提供新建打点，历史时间戳标记仍可查看、导出与 @。

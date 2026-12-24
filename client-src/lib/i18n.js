@@ -394,7 +394,7 @@ export const zh = {
   'batch.retryQueued': '已重新排队 {n} 条',
   'batch.retryPartial': '已重新排队 {n} 条，{m} 条未能重试',
   'new.videoHint': '每行一个链接，最多 50 条；填好链接就会自动预读，识别不了和已在库中的链接都会自动跳过。支持 B站、微博、抖音、YouTube、X。',
-  'new.launchHint': '输入 B站直播链接，预检通过后可开始采集。',
+  'new.launchHint': '输入 B站或抖音直播链接，预检通过后可开始采集。',
   'new.meetingHint': '选择本地音频或视频，整段离线转写；视频保留用于回放。',
   'new.packTitle': '卡包名称',
   'new.importBatch': '导入 {n} 个文件并收进卡包',

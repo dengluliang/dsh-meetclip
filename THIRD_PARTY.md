@@ -27,5 +27,18 @@ three recording types. Their source comments point back to the corresponding
 Cicada files where applicable. The Apache-2.0 license text is included so the
 distribution of the plug-in tarball keeps the required notices.
 
+## DouyinLiveRecorder
+
+- Project: <https://github.com/ihmily/DouyinLiveRecorder>
+- License: MIT (full text in [LICENSES/DouyinLiveRecorder-MIT.txt](LICENSES/DouyinLiveRecorder-MIT.txt))
+- Copyright: 2025 Hmily.
+
+Derived/adapted parts in this repository:
+
+- `backend/app/douyin_ab_sign.py` — the Douyin `a_bogus` request signer, copied
+  from `src/ab_sign.py` with a provenance header added.
+- `backend/app/douyin_live.py` — Douyin webcast room API parameters and
+  room/stream field parsing adapted from `src/spider.py`.
+
 If you believe a file needs an additional attribution, please open an issue at
 <https://github.com/dengluliang/dsh-meetclip/issues>.

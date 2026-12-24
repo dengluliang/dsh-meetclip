@@ -14,7 +14,7 @@ import text_hygiene
 from database import DATA_DIR, db, session_dir
 
 
-def begin(sid, config, options=None, resume=True):
+def begin(sid, config, options=None, resume=True, append=False):
     meta = (db.get_session(sid) or {}).get("meta") or {}
     signature = {"engine": config, "language": (options or {}).get("language", "")}
     previous = meta.get("cloud_run") or {}
@@ -23,6 +23,10 @@ def begin(sid, config, options=None, resume=True):
     else:
         run = {"id": uuid.uuid4().hex, "signature": signature, "state": "running",
                "replace_existing": bool(db.get_transcripts(sid))}
+        if append:
+            # 续录：旧转写要保留，新片段由 recognize() 直接追加；finish 不能再整表替换。
+            run["replace_existing"] = False
+            run["append_existing"] = True
     db.update_meta(sid, cloud_run=run, asr_failures=[])
     return run
 
@@ -210,7 +214,8 @@ def finish(sid, run, emit, rows=None, metadata=None):
         rows = [(r["start_sample"] / engines.SAMPLE_RATE, r["end_sample"] / engines.SAMPLE_RATE, r["text"], None)
                 for r in chunks(sid, run) if r["text"]]
     with db.transaction():
-        db.replace_transcripts(sid, rows)
+        if not run.get("append_existing"):
+            db.replace_transcripts(sid, rows)
         db.update_meta(sid, cloud_run=dict(run, state="done"), asr_failures=[], asr_status="done" if rows else "empty",
                        transcription_source="asr", **(metadata or {"aligned": False, "timing_precision": "chunk", "speakers": {}, "diarize_error": ""}))
         emit("transcript_reset")

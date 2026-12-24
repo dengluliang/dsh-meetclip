@@ -97,6 +97,14 @@ test('直播链接单列，不进入视频列表', () => {
   assert.match(result.live[0].url, /live\.bilibili\.com\/21452505/)
 })
 
+test('抖音直播链接单列，不进入视频列表', () => {
+  const result = parseLinks('https://live.douyin.com/77217772750?from=share')
+  assert.equal(result.accepted.length, 0)
+  assert.equal(result.live.length, 1)
+  assert.match(result.live[0].url, /live\.douyin\.com\/77217772750/)
+  assert.equal(result.skipped.invalid, 0)
+})
+
 test('不支持的站点与格式错误跳过', () => {
   const result = parseLinks([
     'https://example.com/video/1',

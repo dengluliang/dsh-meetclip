@@ -590,6 +590,24 @@ class CloudTests(unittest.TestCase):
         self.assertEqual(database.db.get_session(sid)["meta"]["timing_precision"], "chunk")
         self.assertFalse((database.session_dir(sid) / "meeting_audio.wav").exists())
 
+    def test_live_resume_appends_new_transcript_without_replacing_old(self):
+        """继续录制要接在旧转写后面；不能像终稿那样整表替换掉已有转写。"""
+        sid = uuid.uuid4().hex[:12]
+        database.db.create_session(sid, "测试续录", "", kind="live")
+        database.db.update_meta(sid, asr_engine=self.config,
+                                cloud_run={"id": "old", "state": "done"})
+        database.db.add_transcript(sid, 0, 5, "旧转录")
+        run = cloud.begin(sid, self.config, append=True)
+        self.assertFalse(run["replace_existing"])
+        self.assertTrue(run["append_existing"])
+        row = cloud.save_chunk(sid, run, 200, self.audio[:16000])
+        database.db.execute("UPDATE asr_chunks SET state='done', text='新转录' WHERE chunk_id=?",
+                            (row["chunk_id"],))
+        database.db.add_transcript(sid, 200, 201, "新转录")
+        cloud.finish(sid, run, self.emit)
+        texts = [row["text"] for row in database.db.get_transcripts(sid)]
+        self.assertEqual(texts, ["旧转录", "新转录"])
+
     def test_failed_cloud_meeting_pipeline_preserves_old_metadata(self):
         sid, _ = self.new_record(old=True)
         media = database.session_dir(sid) / "media.wav"

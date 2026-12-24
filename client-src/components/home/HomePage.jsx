@@ -23,6 +23,7 @@ import { imageFilesFromClipboard, isBoardImage, looksLikeImageFile, stickyFromCl
 
 const PINS_KEY = 'meetclip.scatter.pins.v1'
 const ACTIVE_STATUSES = ['recording', 'processing', 'queued']
+const PLATFORM_LABELS = { douyin: '抖音' }
 
 const EDITABLE_SELECTOR = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]'
 const DIALOG_SELECTOR = '[role="dialog"], dialog'
@@ -175,7 +176,7 @@ function SessionCard({ item, t, onOpen, onCopyLink, onDelete, onMenu,
           </>
         )}
         <div className="mc-home-card-foot">
-          <span>{item.platform && item.platform !== 'bilibili' ? item.platform : info.label}</span>
+          <span>{item.platform && item.platform !== 'bilibili' ? (PLATFORM_LABELS[item.platform] || item.platform) : info.label}</span>
           <span>{dateTime(item.started_at || item.created_at)}</span>
           <span className="mc-home-card-counts">
             {!hasCover && item.duration ? `${clock(item.duration)} · ` : ''}

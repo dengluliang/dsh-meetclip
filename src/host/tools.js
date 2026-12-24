@@ -91,7 +91,7 @@ function buildDefinitions(runtime, ctx) {
     }),
     definition({
       name: 'meetclip_capture',
-      description: 'Create and control MeetClip work: check/start a Bilibili live capture, preview or add video links (links already in the library are skipped automatically), register any web link (Feishu document, WeChat article, generic webpage) as an @-mention card, import a local meeting file, inspect or cancel queued work.',
+      description: 'Create and control MeetClip work: check/start a Bilibili or Douyin live capture, preview or add video links (links already in the library are skipped automatically), register any web link (Feishu document, WeChat article, generic webpage) as an @-mention card, import a local meeting file, inspect or cancel queued work.',
       parameters: objectSchema({
         action: enumField('Operation', ['precheck_live', 'start_live', 'preview_link', 'add_links', 'add_link', 'add_doc', 'import_meeting', 'stop', 'cancel_task', 'queue_status'], true),
         url: stringField('Live or video URL for the URL actions; any http(s) link for add_link/add_doc (Feishu document, WeChat article, webpage).'),
@@ -384,7 +384,7 @@ async function recordGet(runtime, id) {
       transcript_preview: first.rows,
       transcript_total: first.total,
       transcript_has_more: first.has_more,
-      next: first.has_more ? 'Call meetclip_records action=transcript with offset for more.' : undefined
+      ...(first.has_more ? { next: 'Call meetclip_records action=transcript with offset for more.' } : {})
     }
   })
 }

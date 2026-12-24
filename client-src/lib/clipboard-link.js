@@ -15,10 +15,10 @@ const MAX_SINGLE_CHARS = 8192
 // 这个长度，扫前 200k 字符就够；否则每 1.8s 的轮询都要在主线程上做一次全量正则。
 const MAX_SCAN_CHARS = 200_000
 
-// 采集链路只支持 B站直播（预检/取流都是 B站），其他直播站不自动提示，免得弹出必败的预检。
-const LIVE_HOSTS = ['live.bilibili.com']
+// 直播采集支持 B站和抖音；其他直播站不自动提示，免得弹出必败的预检。
+const LIVE_HOSTS = ['live.bilibili.com', 'live.douyin.com']
 const UNSUPPORTED_LIVE_HOSTS = ['live.douyu.com', 'live.huya.com', 'live.kuaishou.com']
-const LIVE_LABELS = { 'live.bilibili.com': 'B站直播' }
+const LIVE_LABELS = { 'live.bilibili.com': 'B站直播', 'live.douyin.com': '抖音直播' }
 const FEISHU_HOST = /(^|\.)feishu\.cn$|(^|\.)larksuite\.com$|(^|\.)feishu\.net$/
 const FEISHU_DOC_PATH = /^\/(docx|docs|wiki|sheets|base|mindnotes|file|drive)\//
 const WECHAT_HOST = 'mp.weixin.qq.com'

@@ -11,7 +11,14 @@ test('直播链接判成 launch', () => {
   assert.equal(hit.url, 'https://live.bilibili.com/21452505')
 })
 
-test('只把 B站直播判成 launch，其他直播站不自动弹预检', () => {
+test('抖音直播链接也判成 launch', () => {
+  const hit = classifyClipboard('https://live.douyin.com/77217772750?from=share')
+  assert.equal(hit.kind, 'launch')
+  assert.equal(hit.label, '抖音直播')
+  assert.equal(hit.url, 'https://live.douyin.com/77217772750?from=share')
+})
+
+test('其他直播站不自动弹预检', () => {
   assert.equal(classifyClipboard('https://live.douyu.com/9999'), null)
   assert.equal(classifyClipboard('https://live.huya.com/12345'), null)
   // 没有 live. 前缀的直播站页面分不清，按普通网页处理

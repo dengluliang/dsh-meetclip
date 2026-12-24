@@ -12,7 +12,7 @@ export const PLATFORMS = {
   x: { domains: ['x.com', 'twitter.com'], label: 'X' }
 }
 
-const LIVE_DOMAINS = ['live.bilibili.com', 'live.douyu.com', 'live.huya.com', 'live.kuaishou.com']
+const LIVE_DOMAINS = ['live.bilibili.com', 'live.douyin.com', 'live.douyu.com', 'live.huya.com', 'live.kuaishou.com']
 // URL 在引号、空白、括号、中文标点处截断；尾部再清一次常见包裹字符。
 const URL_RE = /https?:\/\/[^\s"'<>()[\]{}（）【】《》〈〉「」『』，。；：！？、]+/gi
 const TRAILING_RE = /[)"'“”‘’>\],.;:!?，。；：！？、]+$/

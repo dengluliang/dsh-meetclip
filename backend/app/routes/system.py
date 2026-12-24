@@ -111,6 +111,8 @@ def douyin_test(req: DouyinTestReq):
     url = (req.url or "").strip() or douyin.last_url()
     if not url:
         raise HTTPException(400, "请先在首页添加一个抖音链接，再测试连接")
+    if capture.live_platform(url) == "douyin":
+        return capture.preview_live(url)
     return link_video.preview(url)
 
 
@@ -161,4 +163,3 @@ def settings_set(req: SettingsReq):
     data = settings.update(**changes) if changes else settings.get_all()
     data["shot_threshold"] = capture.sensitivity_threshold(data["shot_sensitivity"])
     return data
-

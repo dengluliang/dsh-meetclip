@@ -48,7 +48,7 @@ class LinkFallbackCompleteReq(BaseModel):
 
 @router.post("/api/precheck")
 def precheck(req: PrecheckReq):
-    return capture.preview_bilibili_live(req.url)
+    return capture.preview_live(req.url)
 
 
 @router.post("/api/link-videos/preview")

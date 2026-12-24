@@ -467,15 +467,20 @@ def create_session(req: CreateReq):
         raise HTTPException(400, str(exc))
     sid = uuid.uuid4().hex[:12]
     title = req.title.strip()
+    platform = "bilibili"
+    source_url = req.url
     if req.url:
-        check = capture.check_bilibili_live(req.url)
+        check = capture.check_live(req.url)
+        platform = check.get("platform") or (
+            "douyin" if capture.live_platform(req.url) == "douyin" else "bilibili")
+        source_url = check.get("canonical_url") or req.url
         if not title:
-            title = check.get("title") or "B站直播"
+            title = check.get("title") or ("抖音直播" if platform == "douyin" else "B站直播")
         if check.get("status") == "invalid":
             raise HTTPException(400, check.get("message", "链接无效"))
     else:
         title = title or f"未命名 {time.strftime('%m-%d %H:%M')}"
-    db.create_session(sid, title, req.url)
+    db.create_session(sid, title, source_url, platform=platform)
     schedule_card_sync()
     db.update_meta(sid, asr_engine=config)
     if req.calendar_event_id:
@@ -715,7 +720,7 @@ def start(sid: str):
         raise HTTPException(400, "该记录没有来源链接")
     if sess.get("media_path"):
         raise HTTPException(400, "该记录已有采集内容；请新建采集，避免覆盖已保存的媒体")
-    check = capture.check_bilibili_live(sess["source_url"])
+    check = capture.check_live(sess["source_url"])
     if not check.get("ok"):
         raise HTTPException(400, check.get("message", "直播当前不可采集"))
     return {"ok": True, **scheduler.enqueue(sid, "capture", url=sess["source_url"])}
@@ -806,7 +811,7 @@ def resume_session(sid: str):
     media = sess.get("media_path")
     if not media or not (session_dir(sid) / media).exists():
         raise HTTPException(400, "这条记录没有可续接的媒体文件，请新建采集")
-    check = capture.check_bilibili_live(sess["source_url"])
+    check = capture.check_live(sess["source_url"])
     if not check.get("ok"):
         raise HTTPException(400, check.get("message", "直播当前不可采集"))
     return {"ok": True, **scheduler.enqueue(sid, "capture", url=sess["source_url"], resume=True)}

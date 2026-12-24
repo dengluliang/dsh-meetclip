@@ -21,6 +21,7 @@ import bilibili
 import capture
 import cards
 import douyin
+import douyin_live
 import meeting
 import minutes
 import platform_errors
@@ -363,6 +364,24 @@ def _info_cached(url: str) -> dict:
     return info
 
 
+def _douyin_live_hint(original: str, normalized: str, room: dict) -> dict:
+    """抖音直播链接走视频入口时的明确提示：不要让 yt-dlp 去猜。"""
+    state = "直播中" if room.get("ok") else (room.get("message") or "当前不可采集")
+    return {
+        "ok": False,
+        "status": "live_link",
+        "code": "use_live",
+        "url": original,
+        "normalized_url": normalized,
+        "platform": "douyin",
+        "title": room.get("title") or "",
+        "thumbnail": room.get("thumbnail") or "",
+        "uploader": room.get("uploader") or "",
+        "live_status": room.get("status") or "",
+        "message": f"这是抖音直播链接（{state}）。请到首页「＋ → 发布会直播」粘贴链接并开始采集。",
+    }
+
+
 def preview(url: str) -> dict:
     original = (url or "").strip()
     normalized = normalize_url(original)
@@ -372,6 +391,11 @@ def preview(url: str) -> dict:
     if not platform:
         return {"ok": False, "status": "unsupported", "url": original,
                 "message": UNSUPPORTED_LINK_MESSAGE}
+    if platform == "douyin" and douyin_live.is_direct_room_url(normalized):
+        room = douyin_live.check_live(normalized)
+        if room.get("canonical_url"):
+            normalized = room["canonical_url"]
+        return _douyin_live_hint(original, normalized, room)
     try:
         info = _info_cached(normalized)
         duration = float(info.get("duration") or 0)
@@ -410,6 +434,13 @@ def preview(url: str) -> dict:
             "message": "可以加入转写队列",
         }
     except Exception as exc:
+        if platform == "douyin" and douyin_live.looks_like_live_url(normalized):
+            try:
+                room = douyin_live.check_live(normalized)
+            except Exception:
+                room = {}
+            if room.get("status") in ("live", "not_started"):
+                return _douyin_live_hint(original, room.get("canonical_url") or normalized, room)
         failure = getattr(exc, "classification", None) or platform_errors.classify_failure(platform, str(exc))
         return {
             "ok": False,

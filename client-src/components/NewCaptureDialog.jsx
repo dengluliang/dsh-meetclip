@@ -207,7 +207,7 @@ export function LaunchForm({ t, health, initialUrl = '', onClose, onCreated }) {
       <label className="mc-form-row">
         <span>{t('new.url')}</span>
         <input className="mc-input" value={url} onChange={(event) => setUrl(event.target.value)}
-          placeholder="https://live.bilibili.com/…" spellCheck={false} autoFocus />
+          placeholder="https://live.bilibili.com/… 或 https://live.douyin.com/…" spellCheck={false} autoFocus />
       </label>
 
       {checking ? <div className="mc-inline-note">{t('new.checking')}</div> : null}
