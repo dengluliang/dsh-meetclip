@@ -200,13 +200,27 @@ def preview_bilibili_live(url: str):
     return result
 
 
+_LIVE_URL_IN_TEXT = re.compile(
+    r"https?://[^\s<>\"'\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]+", re.I)
+
+
+def extract_live_url(value: str) -> str:
+    """从手机分享文案里取出第一条链接；没有链接就返回去空白的原值。"""
+    text = str(value or "").strip()
+    match = _LIVE_URL_IN_TEXT.search(text)
+    if not match:
+        return text
+    return match.group(0).rstrip(".,;:!?)]}")
+
+
 def live_platform(url: str) -> str:
     """直播入口的平台：抖音直播直链/短链走 douyin，其余沿用 B 站的链路。"""
-    return "douyin" if douyin_live.looks_like_live_url(url or "") else "bilibili"
+    return "douyin" if douyin_live.looks_like_live_url(extract_live_url(url)) else "bilibili"
 
 
 def check_live(url: str) -> dict:
     """直播预检按平台分派；结果结构与 check_bilibili_live 一致。"""
+    url = extract_live_url(url)
     if live_platform(url) == "douyin":
         return douyin_live.check_live(url)
     return check_bilibili_live(url)
@@ -214,6 +228,7 @@ def check_live(url: str) -> dict:
 
 def preview_live(url: str) -> dict:
     """直播卡片预读按平台分派；抖音的 check_live 已带齐标题/主播/封面。"""
+    url = extract_live_url(url)
     if live_platform(url) == "douyin":
         return douyin_live.check_live(url)
     return preview_bilibili_live(url)

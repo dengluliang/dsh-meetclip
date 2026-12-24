@@ -473,7 +473,7 @@ def create_session(req: CreateReq):
         check = capture.check_live(req.url)
         platform = check.get("platform") or (
             "douyin" if capture.live_platform(req.url) == "douyin" else "bilibili")
-        source_url = check.get("canonical_url") or req.url
+        source_url = check.get("canonical_url") or capture.extract_live_url(req.url) or req.url
         if not title:
             title = check.get("title") or ("抖音直播" if platform == "douyin" else "B站直播")
         if check.get("status") == "invalid":

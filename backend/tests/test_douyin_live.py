@@ -11,6 +11,10 @@ import unittest
 from unittest.mock import patch
 
 
+SHARE_TEXT = ("4- #在抖音，记录美好生活#【掌上优衣库】正在直播，来和我一起支持Ta吧。"
+              "复制下方链接，打开【抖音】，直接观看直播！ https://v.douyin.com/au66o66c904/ 0@7.com :2pm")
+
+
 class FakeResponse:
     def __init__(self, raw=b"", url=""):
         self.raw = raw
@@ -95,6 +99,21 @@ class DouyinLiveTests(unittest.TestCase):
         self.assertIsNone(self.live.direct_room_id("https://live.douyin.com/categorynew/4_101"))
         self.assertIsNone(self.live.direct_room_id("https://www.douyin.com/video/12345"))
         self.assertTrue(self.live.looks_like_live_url("https://v.douyin.com/AbCdEf/"))
+
+    def test_extract_live_url_from_mobile_share_text(self):
+        self.assertEqual(self.capture.extract_live_url(SHARE_TEXT),
+                         "https://v.douyin.com/au66o66c904/")
+        self.assertEqual(self.capture.extract_live_url("https://live.douyin.com/77217772750"),
+                         "https://live.douyin.com/77217772750")
+        self.assertEqual(self.capture.extract_live_url("12345"), "12345")
+
+    def test_precheck_route_extracts_share_text_url(self):
+        fake = {"ok": True, "status": "live", "platform": "douyin", "title": "掌上优衣库"}
+        with patch.object(self.live, "check_live", return_value=fake) as check:
+            response = self.client.post("/api/precheck", json={"url": SHARE_TEXT})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["title"], "掌上优衣库")
+        check.assert_called_once_with("https://v.douyin.com/au66o66c904/")
 
     def test_short_link_to_live_resolves_canonical_room(self):
         response = FakeResponse(url="https://live.douyin.com/77217772750?from=share")

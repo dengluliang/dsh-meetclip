@@ -18,6 +18,19 @@ test('抖音直播链接也判成 launch', () => {
   assert.equal(hit.url, 'https://live.douyin.com/77217772750?from=share')
 })
 
+test('手机端「正在直播」分享文案里的抖音短链判成 launch', () => {
+  const text = '4- #在抖音，记录美好生活#【掌上优衣库】正在直播，来和我一起支持Ta吧。复制下方链接，打开【抖音】，直接观看直播！ https://v.douyin.com/au66o66c904/ 0@7.com :2pm'
+  const hit = classifyClipboard(text)
+  assert.equal(hit.kind, 'launch')
+  assert.equal(hit.label, '抖音直播')
+  assert.equal(hit.url, 'https://v.douyin.com/au66o66c904/')
+})
+
+test('没有直播字样的长抖音分享文案不误判为直播', () => {
+  const text = '记录美好生活 https://v.douyin.com/iAbCdEf/ 复制打开抖音'
+  assert.equal(classifyClipboard(text)?.kind, 'video')
+})
+
 test('其他直播站不自动弹预检', () => {
   assert.equal(classifyClipboard('https://live.douyu.com/9999'), null)
   assert.equal(classifyClipboard('https://live.huya.com/12345'), null)

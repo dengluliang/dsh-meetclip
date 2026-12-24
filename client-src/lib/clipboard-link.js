@@ -89,6 +89,19 @@ export function extractClipboardUrl(text) {
   return url
 }
 
+// 手机端「正在直播」分享文案：链接前还有一大段中文，不能套用 40 字的短文案限制。
+// 只对带直播字样 + 唯一 v.douyin.com 短链的文本放宽；是否能采仍由后端预检定。
+const LIVE_SHARE_TEXT = /正在直播|直播中/
+
+export function extractLiveShareUrl(text) {
+  const raw = normalizeClipboardText(text)
+  if (!raw || raw.length > MAX_SINGLE_CHARS || !LIVE_SHARE_TEXT.test(raw)) return null
+  const matches = raw.match(URL_RE) || []
+  if (matches.length !== 1) return null
+  const url = parseHttp(matches[0].replace(URL_TAIL_RE, ''))
+  return url && bareHost(url.hostname) === 'v.douyin.com' ? url : null
+}
+
 /**
  * 把剪贴板文本判成一个可采集目标。
  *
@@ -96,7 +109,12 @@ export function extractClipboardUrl(text) {
  *   kind 直接对应采集表单的类型；label 是给提示条看的短文案（B站直播 / 公众号 / 网页…）。
  */
 export function classifyClipboard(text, { isDone = () => false } = {}) {
-  const url = extractClipboardUrl(text)
+  let url = extractClipboardUrl(text)
+  let liveShare = false
+  if (!url) {
+    url = extractLiveShareUrl(text)
+    liveShare = Boolean(url)
+  }
   if (!url) return null
   const host = bareHost(url.hostname)
   if (!host || isLocalHost(host)) return null
@@ -109,6 +127,9 @@ export function classifyClipboard(text, { isDone = () => false } = {}) {
   if (UNSUPPORTED_LIVE_HOSTS.includes(host)) return null
   if (LIVE_HOSTS.includes(host)) {
     return { kind: 'launch', url: href, label: LIVE_LABELS[host] || '直播', host }
+  }
+  if (liveShare) {
+    return { kind: 'launch', url: href, label: '抖音直播', host }
   }
 
   // b23.tv 这类短链分不清直播还是视频，自动弹窗会弹错表单；留给用户自己贴。
