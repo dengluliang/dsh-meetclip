@@ -4,6 +4,7 @@ import { packMemberMenuItems } from './pack-member-menu.js'
 import { Dialog } from '../../interaction/dialog.jsx'
 import { SortableStack } from '../../interaction/sortable.jsx'
 import { useReducedMotion } from '../../interaction/motion.js'
+import { useExitRows } from '../../interaction/flip.js'
 
 function memberLabel(member) {
   if (!member) return ''
@@ -71,6 +72,7 @@ export function PackOverlay({
 }) {
   const inputRef = React.useRef(null)
   const closeButtonRef = React.useRef(null)
+  const gridRef = React.useRef(null)
   const cancelRef = React.useRef(false)
   const draggingRef = React.useRef(false)
   const [title, setTitle] = React.useState(pack?.title || '')
@@ -80,6 +82,16 @@ export function PackOverlay({
   orderRef.current = order
   const [savingOrder, setSavingOrder] = React.useState(false)
   const reduced = useReducedMotion()
+  // C7: 被移出的成员绝对定位在原格上再播退场；排序列表本身立即重排，
+  // 不把幽灵行塞回 SortableStack，因此不干扰拖拽/键盘排序。
+  const memberExit = useExitRows(gridRef, order, packMemberKey, { max: 24 })
+  const leavingMembers = memberExit.rows.filter((row) => row.leaving)
+  // Keep the dialog from collapsing mid-exit when the last member leaves.
+  const leavingHeight = leavingMembers.reduce((max, row) => {
+    const top = Number.parseFloat(row.style?.top) || 0
+    const height = Number.parseFloat(row.style?.height) || 0
+    return Math.max(max, top + height)
+  }, 0)
 
   React.useEffect(() => {
     setTitle(pack?.title || '')
@@ -197,6 +209,17 @@ export function PackOverlay({
   if (!pack) return null
   const members = order
   const count = members.length
+  const renderCard = (member) => {
+    const key = packMemberKey(member)
+    const entry = memberEntries?.get?.(key) || null
+    return (
+      <div className="mc-pack-row-card">
+        {entry && typeof renderEntry === 'function'
+          ? renderEntry(entry, { packMode: true, onOpenMember: () => onOpenMember?.(pack, member) })
+          : <FallbackCard member={member} t={t} onOpen={() => onOpenMember?.(pack, member)} />}
+      </div>
+    )
+  }
   return (
     <>
       <Dialog open onOpenChange={handleOpenChange} label={`卡包：${pack.title || '未命名卡包'}`}
@@ -233,48 +256,60 @@ export function PackOverlay({
           <button ref={closeButtonRef} type="button" className="mc-icon-button" onClick={onClose} aria-label="关闭卡包">×</button>
         </div>
 
-        {members.length === 0 ? (
+        {members.length === 0 && leavingMembers.length === 0 ? (
           <div className="mc-pack-modal-empty">
             <strong>空卡包</strong>
             <p>把墙面上的卡片拖到这张卡包上，就会收进来。</p>
           </div>
         ) : (
-          <SortableStack
-            layout="grid"
-            className="mc-pack-card-grid"
-            items={members}
-            getId={packMemberKey}
-            getLabel={(member) => member?.title || memberLabel(member)}
-            onReorder={handleReorder}
-            reduced={reduced}
-            disabled={busy || savingOrder}
-            ariaLabel="卡包成员，可拖动排序"
-            onDragStart={() => { draggingRef.current = true }}
-            onDragEnd={() => { draggingRef.current = false }}
-            onDragCancel={() => { draggingRef.current = false }}
-            renderItem={(member) => {
-              const key = packMemberKey(member)
-              const entry = memberEntries?.get?.(key) || null
-              return (
-                <div
-                  className="mc-pack-row"
-                  data-pack-member-key={key}
-                  data-type={member.type}
-                  onContextMenuCapture={(event) => openMemberMenu(member, event)}>
-                  <div className="mc-pack-row-card">
-                    {entry && typeof renderEntry === 'function'
-                      ? renderEntry(entry, { packMode: true, onOpenMember: () => onOpenMember?.(pack, member) })
-                      : <FallbackCard member={member} t={t} onOpen={() => onOpenMember?.(pack, member)} />}
-                  </div>
-                  <div className="mc-pack-row-tools">
-                    <button type="button" className="mc-pack-row-remove" disabled={busy || savingOrder}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={(event) => runAfterTitleSave(event, () => onRemoveMember?.(pack, member))}>移出</button>
-                  </div>
-                </div>
-              )
-            }}
-          />
+          <div className="mc-pack-grid" ref={gridRef}
+            style={leavingMembers.length ? { minHeight: `${Math.ceil(leavingHeight + 16)}px` } : undefined}>
+            {members.length > 0 ? (
+              <SortableStack
+                layout="grid"
+                className="mc-pack-card-grid"
+                items={members}
+                getId={packMemberKey}
+                getLabel={(member) => member?.title || memberLabel(member)}
+                onReorder={handleReorder}
+                reduced={reduced}
+                disabled={busy || savingOrder}
+                ariaLabel="卡包成员，可拖动排序"
+                onDragStart={() => { draggingRef.current = true }}
+                onDragEnd={() => { draggingRef.current = false }}
+                onDragCancel={() => { draggingRef.current = false }}
+                renderItem={(member) => {
+                  const key = packMemberKey(member)
+                  return (
+                    <div
+                      className="mc-pack-row"
+                      data-pack-member-key={key}
+                      data-type={member.type}
+                      data-exit-id={key}
+                      onContextMenuCapture={(event) => openMemberMenu(member, event)}>
+                      {renderCard(member)}
+                      <div className="mc-pack-row-tools">
+                        <button type="button" className="mc-pack-row-remove" disabled={busy || savingOrder}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={(event) => runAfterTitleSave(event, () => onRemoveMember?.(pack, member))}>移出</button>
+                      </div>
+                    </div>
+                  )
+                }}
+              />
+            ) : null}
+            {leavingMembers.map((row) => (
+              <div key={`leaving-${row.key}`} className="mc-pack-row mc-pack-row-leaving"
+                data-pack-member-key={row.key}
+                data-exit-id={row.key}
+                data-mc-leaving="true"
+                data-type={row.item.type}
+                aria-hidden="true"
+                style={row.style}>
+                {renderCard(row.item)}
+              </div>
+            ))}
+          </div>
         )}
 
         <div className="mc-modal-actions mc-pack-modal-actions">

@@ -20,9 +20,10 @@ import { MinutesNotesPanel } from './MinutesNotesPanel.jsx'
 import { SpeakersPanel } from './SpeakersPanel.jsx'
 import { ContextMenuOverlay as ContextMenu, Menu, useContextMenu } from '../interaction/menu.jsx'
 import { ConfirmDialog, Dialog } from '../interaction/dialog.jsx'
-import { Presence } from '../interaction/presence.jsx'
+import { Presence, PresenceContext } from '../interaction/presence.jsx'
 import { useShortcut } from '../interaction/shortcuts.js'
 import { withViewTransition } from '../interaction/motion.js'
+import { useInertWhileExiting } from '../interaction/flip.js'
 import { getCachedSessionDetail, rememberSessionDetail } from '../lib/session-detail-cache.js'
 import { notify } from '../interaction/runtime.js'
 import { copyImageFromUrl } from '../lib/clipboard-image.js'
@@ -50,6 +51,101 @@ function copyText(text) {
   }
 }
 
+// J7 / D2：浮条、查找条、缺段清单退出时由 Presence 保留一小会儿，
+// 期间整体 inert，键盘不能再触发「收藏/复制」或重复提交。
+function FindBar({ t, query, onQueryChange, finding, matches, index, onStep, onClose }) {
+  const exiting = React.useContext(PresenceContext)
+  const rootRef = React.useRef(null)
+  const inputRef = React.useRef(null)
+  useInertWhileExiting(rootRef, exiting)
+  React.useEffect(() => {
+    if (exiting) return
+    const node = inputRef.current
+    if (!node) return
+    try { node.focus({ preventScroll: true }) } catch { node.focus?.() }
+  }, [exiting])
+  return (
+    <div ref={rootRef} className="mc-findbar" data-state={exiting ? 'closed' : 'open'}>
+      <input ref={inputRef} className="mc-input" autoFocus value={query} placeholder={t('detail.findPlaceholder')}
+        onChange={(event) => onQueryChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            if (event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return
+            event.preventDefault(); onStep(event.shiftKey ? -1 : 1)
+          }
+          if (event.key === 'Escape') { event.preventDefault(); onClose() }
+        }} />
+      <span className="mc-find-count">{finding ? '…' : matches.length ? `${index + 1}/${matches.length}` : '0'}</span>
+      <button type="button" className="mc-button mc-button-small" onClick={() => onStep(-1)} disabled={!matches.length}>↑</button>
+      <button type="button" className="mc-button mc-button-small" onClick={() => onStep(1)} disabled={!matches.length}>↓</button>
+      <button type="button" className="mc-icon-button" onClick={onClose} aria-label="关闭">×</button>
+    </div>
+  )
+}
+
+function GapList({ t, ranges, onSeek }) {
+  const exiting = React.useContext(PresenceContext)
+  const rootRef = React.useRef(null)
+  useInertWhileExiting(rootRef, exiting)
+  return (
+    <div ref={rootRef} className="mc-gap-list" data-state={exiting ? 'closed' : 'open'}>
+      {ranges.map((gap, index) => (
+        <button key={`${gap.start}-${index}`} type="button" className="mc-gap"
+          title={t('detail.gapJump').replace('{start}', clock(gap.start)).replace('{end}', clock(gap.end))}
+          onClick={() => onSeek(gap.start)}>
+          <span className="mc-mono">{clock(gap.start)}–{clock(gap.end)}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function QuoteSelectBar({ selection, position, busy, onQuote, onCopy }) {
+  const exiting = React.useContext(PresenceContext)
+  const rootRef = React.useRef(null)
+  useInertWhileExiting(rootRef, exiting)
+  return (
+    <div ref={rootRef} className="mc-quote-selectbar" role="toolbar" aria-label="选区操作"
+      data-state={exiting ? 'closed' : 'open'}
+      style={{ left: position.left, top: position.top }}>
+      <button type="button" className="mc-quote-select-main"
+        onMouseDown={(event) => event.preventDefault()}
+        disabled={busy || selection.text.length > 500}
+        title={selection.text.length > 500 ? '一次最多收藏 500 字' : '把选中的文字收藏为金句'}
+        onClick={onQuote}>
+        <BookmarkGlyph size={12} /> 收藏所选
+      </button>
+      <span className="mc-quote-select-sep" />
+      <button type="button" onMouseDown={(event) => event.preventDefault()}
+        onClick={onCopy}>复制</button>
+    </div>
+  )
+}
+
+function DetailSkeleton() {
+  const exiting = React.useContext(PresenceContext)
+  return (
+    <div className="mc-detail-loading" data-state={exiting ? 'closed' : 'open'}
+      aria-hidden={exiting ? 'true' : undefined}>
+      <div className="mc-skeleton" style={{ width: '52%' }} />
+      <div className="mc-skeleton" style={{ width: '76%' }} />
+      <div className="mc-skeleton" style={{ width: '64%' }} />
+    </div>
+  )
+}
+
+function FoldBlock({ children, grow = false }) {
+  const exiting = React.useContext(PresenceContext)
+  const rootRef = React.useRef(null)
+  useInertWhileExiting(rootRef, exiting)
+  return (
+    <div ref={rootRef} className={`mc-fold${grow ? ' mc-fold-grow' : ''}`}
+      data-state={exiting ? 'closed' : 'open'}>
+      <div className="mc-fold-inner">{children}</div>
+    </div>
+  )
+}
+
 // 采集中的记录每 0.5 秒推一条 motion 分数（画面是否在动）。它只是侧栏那根指示条，
 // 不该连带重拉整份详情：那曾是「点不动」的直接原因。详情刷新另外留一个最小间隔，
 // 让 SSE、轮询和播放进度几个触发源不会叠成并发请求。
@@ -72,7 +168,7 @@ function mergeMissingRanges(rows) {
   return ranges
 }
 
-export function SessionDetail({ sessionId, summary, t, backendStopped, onBackendRefresh, focus, onChanged, onDeleted, onCreated }) {
+export function SessionDetail({ sessionId, summary, t, active = true, backendStopped, onBackendRefresh, focus, onChanged, onDeleted, onCreated }) {
   const [detail, setDetail] = React.useState(() => getCachedSessionDetail(sessionId))
   const [error, setError] = React.useState('')
   const [loading, setLoading] = React.useState(() => !getCachedSessionDetail(sessionId))
@@ -97,6 +193,12 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   const [captureOpen, setCaptureOpen] = React.useState(false)
   const [optionsOpen, setOptionsOpen] = React.useState(false)
   const [showInspector, setShowInspector] = React.useState(() => !(typeof window !== 'undefined' && window.innerWidth <= 1120))
+  // 窄屏首次打开前不挂检查器（长直播的截图列表很重）；打开过一次后保留挂载，
+  // 关闭时才能播抽屉退场，而不是直接卸载。
+  const [inspectorMounted, setInspectorMounted] = React.useState(() => showInspector)
+  React.useEffect(() => {
+    if (showInspector) setInspectorMounted(true)
+  }, [showInspector])
   const [selectedMarkId, setSelectedMarkId] = React.useState(null)
   const [selectedShots, setSelectedShots] = React.useState(() => new Set())
   const [shotLimit, setShotLimit] = React.useState(SHOT_PAGE_SIZE)
@@ -104,6 +206,9 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   const [transcriptOverlay, setTranscriptOverlay] = React.useState({ rows: new Map(), partials: new Map() })
   const { menu, open: openMenu, close: closeMenu } = useContextMenu()
   const mediaRef = React.useRef(null)
+  // 视图是否可见的最新值：给不能因切换视图而重启的全局监听/effect 做同步守卫。
+  const viewActiveRef = React.useRef(active)
+  viewActiveRef.current = active
   const transcriptOverlayRef = React.useRef(transcriptOverlay)
   const transcriptOverlayFrameRef = React.useRef(0)
   const detailSnapshotRef = React.useRef(null)
@@ -239,22 +344,31 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     load(false)
   }, [sessionId, load])
 
-  const active = Boolean(detail?.recording || detail?.processing || detail?.queued ||
+  // 隐藏期间轮询/SSE 已停；切回时补拉一次详情。媒体保持暂停（见 MediaPane），
+  // 这里只刷新数据，不触发播放。
+  const viewWasActiveRef = React.useRef(active)
+  React.useEffect(() => {
+    if (active && !viewWasActiveRef.current) load(true)
+    viewWasActiveRef.current = active
+  }, [active, load])
+
+  // 本组件同时需要两种 active：视图是否可见（prop `active`），以及记录是否仍在采集/处理。
+  const recordActive = Boolean(detail?.recording || detail?.processing || detail?.queued ||
     ['recording', 'processing', 'queued'].includes(detail?.status))
   const minutesPending = Boolean(detail?.minutes && (detail.minutes.state === 'updating' || detail.minutes.queued))
 
   React.useEffect(() => {
-    if (!active) return undefined
+    if (!active || !recordActive) return undefined
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') load(true)
     }, eventsConnected ? 25_000 : 3000)
     return () => clearInterval(timer)
-  }, [active, eventsConnected, load])
+  }, [active, recordActive, eventsConnected, load])
 
   // 首个分片的轻量兜底：SSE 的 live_media 事件丢了、或后端还没升级（404）时，
   // 别退化成干等 25 秒的整份快照。只探「两个文件在不在」，请求几百字节。
   React.useEffect(() => {
-    if (!active || !detail?.recording || detail?.live_hls_path) return undefined
+    if (!active || !recordActive || !detail?.recording || detail?.live_hls_path) return undefined
     let cancelled = false
     let inFlight = false
     const probe = async () => {
@@ -274,16 +388,16 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     probe()
     const timer = setInterval(probe, 1200)
     return () => { cancelled = true; clearInterval(timer) }
-  }, [active, sessionId, detail?.recording, detail?.live_hls_path])
+  }, [active, recordActive, sessionId, detail?.recording, detail?.live_hls_path])
 
   // 纪要终稿可能在记录已经结束后才写完；等它时继续轮询详情，完成后再谈一次笔记更新。
   React.useEffect(() => {
-    if (!minutesPending) return undefined
+    if (!active || !minutesPending) return undefined
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') load(true)
     }, 10_000)
     return () => clearInterval(timer)
-  }, [minutesPending, load])
+  }, [active, minutesPending, load])
 
   React.useEffect(() => {
     if (minutesPendingRef.current && !minutesPending &&
@@ -298,7 +412,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   }, [minutesPending, detail?.notes_version])
 
   React.useEffect(() => {
-    if (!active) return undefined
+    if (!active || !recordActive) return undefined
     let pending = null
     let closed = false
     const cursor = Math.max(0, Number(detailSnapshotRef.current?.event_id) || 0)
@@ -432,7 +546,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
         transcriptOverlayFrameRef.current = 0
       }
     }
-  }, [active, sessionId, load])
+  }, [active, recordActive, sessionId, load])
 
   React.useEffect(() => {
     if (!focus?.nonce) return
@@ -440,8 +554,17 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     if (typeof focus.time === 'number') setPendingSeek(focus.time)
   }, [focus?.nonce])
 
+  // 隐藏视图时记下：补跳只恢复位置，不替用户自动播放；切回后用户的下一次跳转仍照旧播放。
+  const pendingSeekAutoplayRef = React.useRef(true)
   React.useEffect(() => {
-    if (pendingSeek === null) return undefined
+    if (!active) {
+      pendingSeekAutoplayRef.current = false
+      return undefined
+    }
+    if (pendingSeek === null) {
+      pendingSeekAutoplayRef.current = true
+      return undefined
+    }
     let done = false
     let timer = null
     const attempt = () => {
@@ -451,7 +574,8 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
       // HLS 直播的 duration 可能是 Infinity：只看元数据是否就绪，不能要求有限时长。
       if (media.readyState < 1) return false
       done = true
-      applyMediaSeek(media, pendingSeek)
+      applyMediaSeek(media, pendingSeek, { autoplay: pendingSeekAutoplayRef.current })
+      pendingSeekAutoplayRef.current = true
       setPendingSeek(null)
       return true
     }
@@ -470,7 +594,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
       if (timer) clearInterval(timer)
       clearTimeout(stop)
     }
-  }, [pendingSeek, detail])
+  }, [pendingSeek, detail, active])
 
   // 跟读只滚转写列表自己，不能动外层列：以前用 scrollIntoView 会把整列连同播放器一起
   // 滚走，播放器一离开视口，时间轴就点不到了。
@@ -491,6 +615,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   React.useEffect(() => {
     if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
     const sync = () => {
+      if (!viewActiveRef.current) return
       const next = Boolean(readTranscriptSelection())
       setTranscriptSelected((current) => (current === next ? current : next))
       if (!next) {
@@ -507,7 +632,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
 
   React.useEffect(() => {
     if (!quoteSelection || typeof window === 'undefined') return undefined
-    const update = () => setQuoteBarPos(measureQuoteBarPos())
+    const update = () => { if (viewActiveRef.current) setQuoteBarPos(measureQuoteBarPos()) }
     window.addEventListener('scroll', update, true)
     window.addEventListener('resize', update)
     return () => {
@@ -525,6 +650,10 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   }, [tab])
 
   React.useEffect(() => {
+    if (!active) {
+      setFinding(false)
+      return undefined
+    }
     if (!findOpen) {
       setFindMatches([])
       setFindIndex(0)
@@ -555,9 +684,11 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
       }
     }, 260)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [findOpen, findQuery, sessionId])
+  }, [active, findOpen, findQuery, sessionId])
 
+  // 隐藏期间不执行查找跳转（避免异步搜索回来后在后台 seek/play）；切回也不重放。
   React.useEffect(() => {
+    if (!viewActiveRef.current) return
     const match = findMatches[findIndex]
     if (match && typeof match.ts === 'number') seek(match.ts)
   }, [findMatches, findIndex])
@@ -604,7 +735,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
       if (!inside || typing) return false
       if (modifier && event.altKey && event.key.toLowerCase() === 'i') {
         event.preventDefault()
-        setShowInspector((value) => !value)
+        withViewTransition(() => setShowInspector((value) => !value))
         return true
       } else if (event.key === ' ' && target.closest('.mc-shots') && selectedShots.size > 0) {
         const first = shots.find((shot) => selectedShots.has(shot.id))
@@ -636,7 +767,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
         return true
       }
     return false
-  }, { order: 30 })
+  }, { order: 30, enabled: active })
 
   const view = detail || summary || {}
   const kind = view.kind || 'live'
@@ -705,8 +836,8 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
         : t('detail.partialReasonGeneric')
   // A record with failed chunks is usable but incomplete: keep the entry at hand
   // instead of hiding it behind the inspector or a generic "error" notice.
-  const partial = Boolean(!active && detail?.media_path && missingCount > 0)
-  const untranscribed = Boolean(!active && detail?.media_path && missingCount === 0 && doneCount === 0
+  const partial = Boolean(!recordActive && detail?.media_path && missingCount > 0)
+  const untranscribed = Boolean(!recordActive && detail?.media_path && missingCount === 0 && doneCount === 0
     && ['pending', 'error', 'cancelled'].includes(detail?.status))
 
   const notices = []
@@ -731,7 +862,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
       : ''
     notices.push({ tone: linkJob.job_state === 'error' ? 'error' : 'info', text: `${label}${detailText}` })
   }
-  if (detail?.diarize_error && detail?.status === 'done' && !active) {
+  if (detail?.diarize_error && detail?.status === 'done' && !recordActive) {
     notices.push({ tone: 'warn', text: `未区分说话人：${detail.diarize_error}` })
   }
   if (detail?.error && detail?.status === 'error' && !partial && !detail?.link_error && linkJob?.error_code !== 'login_required') {
@@ -763,7 +894,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     return null
   })()
 
-  function applyMediaSeek(media, seconds, { quiet = false } = {}) {
+  function applyMediaSeek(media, seconds, { quiet = false, autoplay = true } = {}) {
     if (!media) return false
     let target = Math.max(0, Number(seconds) || 0)
     let clamped = ''
@@ -795,7 +926,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
       if (!quiet) showToast('当前播放器无法跳到这个时间点，可以先暂停再试，或导出媒体后本地播放')
       return false
     }
-    media.play?.().catch(() => {})
+    if (autoplay) media.play?.().catch(() => {})
     if (clamped && !quiet) showToast(clamped)
     return true
   }
@@ -1455,7 +1586,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   }
 
   const moreMenuItems = [
-    ...(!active && partial ? [
+    ...(!recordActive && partial ? [
       { id: 'fill-missing', type: 'item', label: t('detail.fillMissingMenu').replace('{count}', String(missingCount)), onSelect: confirmResume },
       { id: 'sep-missing', type: 'separator' }
     ] : []),
@@ -1464,7 +1595,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     { id: 'refresh', type: 'item', label: t('common.refresh'), onSelect: () => load(false) },
     { id: 'sep-top', type: 'separator' },
     { id: 'rename', type: 'item', label: t('detail.rename'), onSelect: () => { setTitleDraft(view.title || ''); setEditingTitle(true) } },
-    { id: 'duplicate', type: 'item', label: t('detail.duplicate'), disabled: kind === 'link_video' || active, onSelect: makeDuplicate },
+    { id: 'duplicate', type: 'item', label: t('detail.duplicate'), disabled: kind === 'link_video' || recordActive, onSelect: makeDuplicate },
     ...(canResumeLive ? [{
       id: 'resume', type: 'item', label: '继续录制…', disabled: Boolean(actionBusy),
       onSelect: () => askConfirm({
@@ -1476,7 +1607,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     }] : []),
     ...(view.source_url ? [{ id: 'copy-live', type: 'item', label: '复制直播链接', onSelect: copyLiveLink }] : []),
     { id: 'reveal', type: 'item', label: '在 Finder 中显示', onSelect: revealRecordDir },
-    ...(!active && detail?.media_path ? [
+    ...(!recordActive && detail?.media_path ? [
       { id: 'sep-restart', type: 'separator' },
       { id: 'restart', type: 'item', label: `${t('detail.restart')}…`, onSelect: confirmRestart }
     ] : []),
@@ -1590,13 +1721,17 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
         </div>
       </header>
 
-      {error && detail ? (
-        <div className="mc-detail-error" role="alert">
-          <strong>{t('detail.error')}</strong>
-          <span>{error}</span>
-          {backendStopped ? <button type="button" className="mc-button mc-button-small" onClick={onBackendRefresh}>{t('list.startEngine')}</button> : null}
-        </div>
-      ) : null}
+      <Presence open={Boolean(error && detail)} duration={240}>
+        {error && detail ? (
+          <FoldBlock>
+            <div className="mc-detail-error" role="alert">
+              <strong>{t('detail.error')}</strong>
+              <span>{error}</span>
+              {backendStopped ? <button type="button" className="mc-button mc-button-small" onClick={onBackendRefresh}>{t('list.startEngine')}</button> : null}
+            </div>
+          </FoldBlock>
+        ) : null}
+      </Presence>
 
       {partial ? (
         <section className="mc-partial" aria-label={t('detail.partialTitle').replace('{count}', String(missingCount))}>
@@ -1621,17 +1756,9 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
                 : t('detail.gapsShow').replace('{count}', String(missingRanges.length))}
             </button>
           </div>
-          {showGaps ? (
-            <div className="mc-gap-list">
-              {missingRanges.map((gap, index) => (
-                <button key={`${gap.start}-${index}`} type="button" className="mc-gap"
-                  title={t('detail.gapJump').replace('{start}', clock(gap.start)).replace('{end}', clock(gap.end))}
-                  onClick={() => seek(gap.start)}>
-                  <span className="mc-mono">{clock(gap.start)}–{clock(gap.end)}</span>
-                </button>
-              ))}
-            </div>
-          ) : null}
+          <Presence open={showGaps} duration={170}>
+            {showGaps ? <GapList t={t} ranges={missingRanges} onSeek={seek} /> : null}
+          </Presence>
         </section>
       ) : null}
 
@@ -1682,39 +1809,29 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
         {tab === 'minutes' ? <span className="mc-tab-hint">点击预览进入编辑</span> : null}
       </div>
 
-      {findOpen ? (
-        <div className="mc-findbar">
-          <input className="mc-input" autoFocus value={findQuery} placeholder={t('detail.findPlaceholder')}
-            onChange={(event) => setFindQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                if (event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return
-                event.preventDefault(); stepFind(event.shiftKey ? -1 : 1)
-              }
-              if (event.key === 'Escape') { event.preventDefault(); withViewTransition(() => setFindOpen(false)) }
-            }} />
-          <span className="mc-find-count">{finding ? '…' : findMatches.length ? `${findIndex + 1}/${findMatches.length}` : '0'}</span>
-          <button type="button" className="mc-button mc-button-small" onClick={() => stepFind(-1)} disabled={!findMatches.length}>↑</button>
-          <button type="button" className="mc-button mc-button-small" onClick={() => stepFind(1)} disabled={!findMatches.length}>↓</button>
-          <button type="button" className="mc-icon-button" onClick={() => withViewTransition(() => setFindOpen(false))} aria-label="关闭">×</button>
-        </div>
-      ) : null}
+      <Presence open={findOpen} duration={170}>
+        {findOpen ? (
+          <FindBar t={t} query={findQuery} onQueryChange={setFindQuery} finding={finding}
+            matches={findMatches} index={findIndex} onStep={stepFind}
+            onClose={() => withViewTransition(() => setFindOpen(false))} />
+        ) : null}
+      </Presence>
 
-      {hardError ? (
-        <div className="mc-detail-failed" role="alert">
-          <strong>{t('detail.error')}</strong>
-          <span>{error}</span>
-          <button type="button" className="mc-button mc-button-small" onClick={() => { setError(''); load(false) }}>{t('common.retry')}</button>
-        </div>
-      ) : null}
+      <Presence open={hardError} duration={240}>
+        {hardError ? (
+          <FoldBlock grow>
+            <div className="mc-detail-failed" role="alert">
+              <strong>{t('detail.error')}</strong>
+              <span>{error}</span>
+              <button type="button" className="mc-button mc-button-small" onClick={() => { setError(''); load(false) }}>{t('common.retry')}</button>
+            </div>
+          </FoldBlock>
+        ) : null}
+      </Presence>
 
-      {loading && !detail ? (
-        <div className="mc-detail-loading">
-          <div className="mc-skeleton" style={{ width: '52%' }} />
-          <div className="mc-skeleton" style={{ width: '76%' }} />
-          <div className="mc-skeleton" style={{ width: '64%' }} />
-        </div>
-      ) : null}
+      <Presence open={loading && !detail} duration={180}>
+        {loading && !detail ? <DetailSkeleton /> : null}
+      </Presence>
 
       <div className="mc-detail-body" data-inspector={tab === 'content' && showInspector ? 'true' : 'false'}
         data-tab={tab} style={hardError ? { display: 'none' } : undefined}>
@@ -1724,6 +1841,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
               : { gridTemplateRows: `${(stageRatio * 100).toFixed(3)}% 8px minmax(0, 1fr)`, gridTemplateColumns: 'minmax(0, 1fr)' }) : undefined}>
             <div className="mc-stage-visual" data-compact={tab === 'minutes' ? 'true' : 'false'}>
               <MediaPane detail={detail} summary={summary} sessionId={sessionId} t={t} mediaRef={mediaRef}
+                active={active}
                 captureTime={captureSeconds}
                 marks={timelineMarks} shots={shots} hits={findMatches.map((row) => ({ ts: row.ts }))}
                 onSeek={(value) => seek(value)}
@@ -1848,7 +1966,10 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
           )}
         </div>
 
-        {tab === 'content' && showInspector ? <aside className="mc-inspector" aria-label={t('detail.info')}>
+        {/* 窄屏下检查器是覆盖式抽屉：保留挂载，让 CSS 用 visibility/opacity
+            播进出场，而不是 display:none 硬切。桌面端隐藏时仍由样式整块隐藏。 */}
+        {tab === 'content' && (showInspector || inspectorMounted) ? <aside className="mc-inspector" aria-label={t('detail.info')}
+          aria-hidden={showInspector ? undefined : 'true'}>
             <div className="mc-inspector-tabs" role="tablist">
               {[...(speakerTab ? [['speakers', t('detail.speakers') || '发言人', 0]] : []),
                 ['quotes', t('detail.quotes') || '金句', quotes.length],
@@ -1861,7 +1982,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
               ))}
             </div>
 
-            {kind === 'live' && active && detail?.has_video !== false ? (
+            {kind === 'live' && recordActive && detail?.has_video !== false ? (
               <div className="mc-inspector-live">
                 <ShotTriggerBar count={shots.length} max={detail?.max_shots}
                   motion={motion?.score ?? detail?.live?.motion}
@@ -1940,7 +2061,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
             {inspector === 'shots' && kind === 'live' ? (
               <div className="mc-inspector-body">
                 <LivePreview sessionId={sessionId} path={detail?.live_preview_path} count={shots.length}
-                  max={detail?.max_shots} latest={shots.length ? shots[shots.length - 1].ts : null} />
+                  max={detail?.max_shots} latest={shots.length ? shots[shots.length - 1].ts : null} active={active} />
                 <div className="mc-shots-head">
                   <span>{shots.length} 张</span>
                   <button type="button" className="mc-button mc-button-small" disabled={selectedShots.size === 0}
@@ -2112,21 +2233,12 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
       ) : null}
       </Presence>
 
-      {quoteSelection && quoteBarPos ? (
-        <div className="mc-quote-selectbar" role="toolbar" aria-label="选区操作"
-          style={{ left: quoteBarPos.left, top: quoteBarPos.top }}>
-          <button type="button" className="mc-quote-select-main"
-            onMouseDown={(event) => event.preventDefault()}
-            disabled={quoteBusy || quoteSelection.text.length > 500}
-            title={quoteSelection.text.length > 500 ? '一次最多收藏 500 字' : '把选中的文字收藏为金句'}
-            onClick={quoteSelected}>
-            <BookmarkGlyph size={12} /> 收藏所选
-          </button>
-          <span className="mc-quote-select-sep" />
-          <button type="button" onMouseDown={(event) => event.preventDefault()}
-            onClick={() => copyTranscript('auto')}>复制</button>
-        </div>
-      ) : null}
+      <Presence open={Boolean(quoteSelection && quoteBarPos)} duration={170}>
+        {quoteSelection && quoteBarPos ? (
+          <QuoteSelectBar selection={quoteSelection} position={quoteBarPos} busy={quoteBusy}
+            onQuote={quoteSelected} onCopy={() => copyTranscript('auto')} />
+        ) : null}
+      </Presence>
 
       <ContextMenu menu={menu} onClose={closeMenu} />
 
@@ -2229,16 +2341,16 @@ const TranscriptRow = React.memo(function TranscriptRow({
   && prev.sentenceQuoted === next.sentenceQuoted && prev.quoteBusy === next.quoteBusy
 ))
 
-function LivePreview({ sessionId, path, count, max, latest }) {
+function LivePreview({ sessionId, path, count, max, latest, active = true }) {
   const [tick, setTick] = React.useState(0)
   React.useEffect(() => {
-    if (!path) return undefined
-    // 预览图每 3 秒换一次就够看；窗口在后台时不刷新，省掉一次图片解码。
+    if (!path || !active) return undefined
+    // 预览图每 3 秒换一次就够看；窗口在后台或视图隐藏时不刷新，省掉一次图片解码。
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') setTick((value) => value + 1)
     }, 3000)
     return () => clearInterval(timer)
-  }, [path])
+  }, [path, active])
   if (!path) return null
   return (
     <div className="mc-live-detect">
@@ -2707,7 +2819,7 @@ function PlayerBar({
 
 function MediaPane({
   detail, summary, sessionId, t, mediaRef, onTime, marks = [], shots = [], hits = [], onSeek = null,
-  captureTime = 0,
+  captureTime = 0, active = true,
   stageFullscreen = false, stageLayout = 'side', onStageLayout = () => {}, onToggleFullscreen = () => {},
   compact = false, onExpand = () => {}
 }) {
@@ -2747,6 +2859,31 @@ function MediaPane({
   // 出错时也保留 video 元素：时间戳跳转仍可用，重试时不用重新挂载（错误层盖在画面上）。
   const videoLive = live && Boolean(hls) && (mse || nativeMode)
 
+  // 视图隐藏（切到首页/其它视图）时暂停当前 video/audio（点播与直播 HLS 共用 mediaRef），
+  // 并把这次暂停记成用户意图：切回后保持暂停，只有用户点播放才恢复。隐藏期间 HLS 实例、
+  // 重连定时器、看门狗和自动播放 effect 都会因 active=false 清理/跳过。
+  const viewHiddenRef = React.useRef(false)
+  React.useEffect(() => {
+    const node = mediaRef.current
+    progressRef.current = { at: Date.now(), time: Number(node?.currentTime) || 0 }
+    if (active) {
+      if (viewHiddenRef.current) {
+        userPausedRef.current = true
+        try { if (node && !node.paused) node.pause() } catch {}
+      }
+      viewHiddenRef.current = false
+      return undefined
+    }
+    viewHiddenRef.current = true
+    userPausedRef.current = true
+    try { if (node && !node.paused) node.pause() } catch {}
+    setConnecting(false)
+    setStalled(false)
+    setBuffering(false)
+    setVodBuffering(false)
+    return undefined
+  }, [active, mediaRef])
+
   React.useEffect(() => {
     if (!live || !hls || !canUseMse || Hls) return undefined
     let cancelled = false
@@ -2767,7 +2904,8 @@ function MediaPane({
   // 直播边播边缓冲：分片/播放列表偶发失败很常见，不要一错就退回静态图；
   // 按次数重连，连不上才给错误提示与一次手动重试。
   React.useEffect(() => {
-    if (!live || !hls || !mse || !Hls) return undefined
+    // 已进入错误态时不在切回视图时自动重试（保留错误层，等用户点重试或 watchdog 重建）。
+    if (!active || hlsError || !live || !hls || !mse || !Hls) return undefined
     const video = mediaRef.current
     if (!video) return undefined
     let instance = null
@@ -2826,7 +2964,7 @@ function MediaPane({
       if (retryTimer) clearTimeout(retryTimer)
       try { instance?.destroy() } catch {}
     }
-  }, [live, hls, mse, Hls, sessionId, hlsGeneration, mediaRef])
+  }, [active, hlsError, live, hls, mse, Hls, sessionId, hlsGeneration, mediaRef])
 
   // 播放器看门狗：采集正常 + 用户没暂停 + 在前台，但画面时间连续 8 秒不动，
   // 就重建 hls.js 并跳到直播最新。只修播放器，绝不碰后端的 ffmpeg / 已录内容。
@@ -2835,6 +2973,7 @@ function MediaPane({
       setStalled(false)
       return undefined
     }
+    if (!active) return undefined
     const tick = () => {
       const video = mediaRef.current
       if (!video || hlsError) {
@@ -2881,12 +3020,12 @@ function MediaPane({
     }
     const timer = setInterval(tick, 1000)
     return () => clearInterval(timer)
-  }, [live, hlsError, nativeMode, mediaRef])
+  }, [active, live, hlsError, nativeMode, mediaRef])
 
   // 开始采集后自动播放：先按有声播；被浏览器拦下就静音先出画面，
   // 再把“开启声音”交给一次点击，避免整块画面停在黑屏。
   React.useEffect(() => {
-    if (!videoLive || hlsError) return undefined
+    if (!active || !videoLive || hlsError) return undefined
     const video = mediaRef.current
     if (!video) return undefined
     let cancelled = false
@@ -2937,7 +3076,7 @@ function MediaPane({
       if (timer) clearTimeout(timer)
       video.removeEventListener('canplay', wake)
     }
-  }, [videoLive, hlsError, hls, sessionId, mediaRef])
+  }, [active, videoLive, hlsError, hls, sessionId, mediaRef])
 
   const unmute = React.useCallback(() => {
     const video = mediaRef.current
@@ -3015,6 +3154,9 @@ function MediaPane({
             src={nativeMode ? fileUrl(sessionId, hls) : undefined}
             onTimeUpdate={onMediaTime}
             onPlay={(event) => {
+              // 只要媒体真的开始播放（用户点播放、跳转或“回到直播”），就解除隐藏视图
+              // 留下的暂停意图，后续 HLS 重连/重建才会按用户意愿续播。
+              userPausedRef.current = false
               setPaused(false)
               setBuffering(false)
               // 以元素真实的静音状态为准：静音兜底播放时不能把“开启声音”入口藏掉。
@@ -3098,6 +3240,7 @@ function MediaPane({
 
   if (mediaPath) {
     const vodProps = {
+      onPlay: () => { userPausedRef.current = false },
       onWaiting: () => setVodBuffering(true),
       onStalled: () => setVodBuffering(true),
       onSeeking: () => setVodBuffering(true),

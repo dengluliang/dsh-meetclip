@@ -13,8 +13,9 @@ import { ConfirmDialog } from '../interaction/dialog.jsx'
 import { Presence } from '../interaction/presence.jsx'
 import { useShortcut } from '../interaction/shortcuts.js'
 import { notify } from '../interaction/runtime.js'
-import { prefetchSessionDetail } from '../lib/session-detail-cache.js'
+import { getCachedSessionDetail, prefetchSessionDetail } from '../lib/session-detail-cache.js'
 import { prefersReducedMotion } from '../interaction/motion.js'
+import { useExitRows } from '../interaction/flip.js'
 
 const FILTERS = ['all', 'live', 'link_video', 'meeting']
 
@@ -39,14 +40,21 @@ function copyText(text) {
   }
 }
 
-export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
+export function RecordsBrowser({ t, active = true, statusData, onStatusRefresh }) {
   // 列表、「打开哪条记录」都在 records-bus 里：这里只订阅，不再自己轮询。
   const [records, setRecords] = React.useState(getRecords)
   const { sessions, loading, error, focus } = records
   const [filter, setFilter] = React.useState(() => localStorage.getItem('meetclip.filter') || 'all')
   const [query, setQuery] = React.useState('')
   const [selectedId, setSelectedId] = React.useState(() => localStorage.getItem('meetclip.selected') || '')
+  // C4: `selectedId` drives list highlight/selection; `viewId` is the record
+  // actually painted in the detail pane. The pane only switches after the new
+  // detail is prefetched, so it is always mounted from cache (no skeleton flash).
+  const [viewId, setViewId] = React.useState('')
   const [selectedIds, setSelectedIds] = React.useState(() => new Set())
+  // C3: rows hidden while a delete request is in flight; restored (with the
+  // exit-row entrance) when the request fails.
+  const [removingIds, setRemovingIds] = React.useState(() => new Set())
   const [anchorId, setAnchorId] = React.useState('')
   const [renamingId, setRenamingId] = React.useState('')
   const [renameDraft, setRenameDraft] = React.useState('')
@@ -59,11 +67,22 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
   const [health, setHealth] = React.useState({ depsReady: null, asrReady: null })
   const pinnedRef = React.useRef('')
   const revealRef = React.useRef('')
+  const focusRevealRef = React.useRef(0)
+  const deletingRef = React.useRef(new Set())
   const listRef = React.useRef(null)
   const { menu, open: openMenu, close: closeMenu } = useContextMenu()
 
-  // 订阅即开轮询，最后一个订阅者走了就停（见 records-bus）。
-  React.useEffect(() => subscribeRecords(setRecords), [])
+  // 订阅即开轮询，最后一个订阅者走了就停（见 records-bus）。隐藏视图不订阅，
+  // 3s 轮询随之停止；切回时重新订阅并补一次刷新，本地选中/滚动状态不动。
+  React.useEffect(() => {
+    if (!active) return undefined
+    const unsubscribe = subscribeRecords(setRecords)
+    // 隐藏期间 records-bus 仍可能收到 focusRecord()（例如从搜索打开一条记录）：
+    // 重新订阅时先把当前快照同步进来，定位意图不必等网络回来。
+    setRecords(getRecords())
+    refreshRecords()
+    return unsubscribe
+  }, [active])
 
   // 列表到了以后校正选中项：优先「刚被定位的那条」，其次记住的那条，最后第一条。
   React.useEffect(() => {
@@ -90,6 +109,7 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
     if (!focus?.id) return
     pinnedRef.current = focus.id
     revealRef.current = focus.id
+    focusRevealRef.current = focus.nonce
     setSelectedId(focus.id)
     setSelectedIds(new Set([focus.id]))
     setAnchorId(focus.id)
@@ -101,10 +121,40 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
   // 跳转后再消费掉，避免 seek 落空，也避免之后点别的记录时旧时间点被重放。
   const [appliedFocus, setAppliedFocus] = React.useState(0)
   React.useEffect(() => {
-    if (!focus?.id || focus.id !== selectedId) return
-    setAppliedFocus(focus.nonce)
+    if (!focus?.id) return
+    if (focus.id === selectedId) {
+      if (focusRevealRef.current === focus.nonce) focusRevealRef.current = 0
+      // 详情真正挂到这条记录上之后才消费 focus：时间点 seek 由
+      // SessionDetail 的 focus effect 接手，提前消费会让 seek 落空。
+      if (focus.id !== viewId) return
+      setAppliedFocus(focus.nonce)
+      consumeRecordFocus()
+      return
+    }
+    // 用户在目标记录就绪前就切去别的记录：丢弃这次定位，避免以后误重放。
+    if (focusRevealRef.current === focus.nonce) return
     consumeRecordFocus()
-  }, [focus?.id, focus?.nonce, selectedId])
+  }, [focus?.id, focus?.nonce, selectedId, viewId])
+
+  // C4 两阶段渲染：先让选中项/列表高亮立即变化，等详情进缓存后再切详情。
+  // 首次打开显示旧详情（或欢迎页），不再闪骨架；请求失败也照常切换，让
+  // SessionDetail 走它自己的错误与重试路径。
+  React.useLayoutEffect(() => {
+    if (!selectedId) {
+      setViewId('')
+      return undefined
+    }
+    if (selectedId === viewId) return undefined
+    if (getCachedSessionDetail(selectedId)) {
+      setViewId(selectedId)
+      return undefined
+    }
+    let cancelled = false
+    prefetchSessionDetail(selectedId).then(() => {
+      if (!cancelled) setViewId(selectedId)
+    })
+    return () => { cancelled = true }
+  }, [selectedId, viewId])
 
   // 目标行可能在列表下方（例如批次里的旧记录）：只对刚打开的那次定位滚动一次。
   React.useEffect(() => {
@@ -128,6 +178,7 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
   }, [selectedId])
 
   React.useEffect(() => {
+    if (!active) return undefined
     let cancelled = false
     async function loadHealth() {
       const next = {}
@@ -138,9 +189,13 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
     loadHealth()
     const timer = setInterval(() => { if (document.visibilityState === 'visible') loadHealth() }, 30000)
     return () => { cancelled = true; clearInterval(timer) }
-  }, [])
+  }, [active])
 
-  const filtered = sessions.filter((session) => {
+  // 删除在途的行走这里暂时隐藏；请求失败把它们放回来，由退出层播入场。
+  const listedSessions = removingIds.size
+    ? sessions.filter((session) => !removingIds.has(session.id))
+    : sessions
+  const filtered = listedSessions.filter((session) => {
     if (filter !== 'all' && (session.kind || 'live') !== filter) return false
     const needle = query.trim().toLowerCase()
     if (needle && !String(session.title || '').toLowerCase().includes(needle)) return false
@@ -148,6 +203,12 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
   })
   const groups = groupSessions(filtered)
   const flat = groups.flatMap((group) => group.items)
+  // C6: rows that stop matching a filter/query (and rows removed by delete)
+  // stay as absolute, inert ghosts for one exit beat while the rest reflow.
+  const listExit = useExitRows(listRef, flat, (session) => session.id, { max: 48 })
+  const listRows = listExit.rows
+  const rowByKey = new Map(listRows.map((row) => [row.key, row]))
+  const displayGroups = groupSessions(listRows.map((row) => row.item))
   const selected = sessions.find((session) => session.id === selectedId)
     || (selectedId ? {
       id: selectedId,
@@ -155,7 +216,11 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
       kind: (focus?.id === selectedId && focus.kind) || 'live',
       status: 'pending'
     } : null)
-  const detailFocus = focus && focus.id === selected?.id && focus.nonce !== appliedFocus ? focus : null
+  const viewSession = viewId
+    ? (sessions.find((session) => session.id === viewId)
+      || (selected?.id === viewId ? selected : { id: viewId, title: '', kind: 'live', status: 'pending' }))
+    : null
+  const detailFocus = focus && focus.id === viewId && focus.nonce !== appliedFocus ? focus : null
   const backendStopped = statusData?.backend?.state !== 'running'
   const envReady = statusData?.env?.ready !== false
   const chosen = sessions.filter((session) => selectedIds.has(session.id))
@@ -287,19 +352,39 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
       label: '移到废纸篓',
       danger: true,
       run: async () => {
+        // C3: hide rows immediately so the delete is visible while the request
+        // is in flight. A failure (or partial failure) unhides them, which
+        // replays the row entrance instead of snapping them back.
+        const ids = rows.map((row) => row.id).filter(Boolean)
+        const fresh = ids.filter((id) => !deletingRef.current.has(id))
+        if (!fresh.length) return
+        for (const id of fresh) deletingRef.current.add(id)
+        setRemovingIds((current) => new Set([...current, ...fresh]))
         try {
-          const result = await deleteSessions(rows.map((row) => row.id))
-          const deleted = Array.isArray(result?.deleted) ? result.deleted : rows.map((row) => row.id)
+          const result = await deleteSessions(fresh)
+          const deleted = Array.isArray(result?.deleted) ? result.deleted : fresh
           if (deleted.includes(selectedId)) { setSelectedId(''); pinnedRef.current = '' }
           setSelectedIds((current) => new Set([...current].filter((id) => !deleted.includes(id))))
           await refreshRecords()
+          setRemovingIds((current) => {
+            const next = new Set(current)
+            for (const id of fresh) next.delete(id)
+            return next
+          })
           if (Array.isArray(result?.failed) && result.failed.length) {
             showToast(`${result.failed.length} 条记录未能删除：${result.failed[0]?.message || '未知原因'}`)
           } else {
             showToast('已移到废纸篓')
           }
         } catch (failure) {
+          setRemovingIds((current) => {
+            const next = new Set(current)
+            for (const id of fresh) next.delete(id)
+            return next
+          })
           showToast(failure?.message || '删除失败')
+        } finally {
+          for (const id of fresh) deletingRef.current.delete(id)
         }
       }
     })
@@ -363,7 +448,7 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
       return true
     }
     return false
-  }, { order: 20 })
+  }, { order: 20, enabled: active })
 
   async function startEngine() {
     setStarting(true)
@@ -423,52 +508,66 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
               <button type="button" className="mc-button mc-button-small" onClick={() => refreshRecords({ quiet: false })}>重试</button>
             </div>
           ) : null}
-          {!loading && !error && filtered.length === 0 ? (
+          {!loading && !error && filtered.length === 0 && listRows.length === 0 ? (
             <div className="mc-list-placeholder">
               <strong>{sessions.length === 0 ? t('list.empty') : t('list.noMatch')}</strong>
               <span>{sessions.length === 0 ? t('list.emptyHint') : ''}</span>
             </div>
           ) : null}
 
-          {groups.map((group) => (
-            <div key={group.id} className="mc-group">
-              <div className="mc-group-label">{t(`list.${group.id}`)}</div>
-              {group.items.map((session) => {
-                const multi = selectedIds.has(session.id)
-                const active = session.id === selectedId
-                return (
-                  <SessionRow
-                    key={session.id}
-                    session={session}
-                    active={active}
-                    multi={multi}
-                    renaming={renamingId === session.id}
-                    renameDraft={renameDraft}
-                    t={t}
-                    onSelect={(event) => selectRow(session, event)}
-                    onContextMenu={(event) => {
-                      if (!selectedIds.has(session.id)) {
-                        setSelectedIds(new Set([session.id]))
-                        setSelectedId(session.id)
-                        setAnchorId(session.id)
-                      }
-                      openMenu(event, menuFor(session))
-                    }}
-                    onRenameChange={setRenameDraft}
-                    onRenameCommit={() => commitRename(session)}
-                    onRenameCancel={() => setRenamingId('')}
-                    onPrefetch={() => prefetchSessionDetail(session.id)}
-                  />
-                )
-              })}
-            </div>
-          ))}
+          {displayGroups.map((group) => {
+            const groupRows = group.items
+              .map((session) => ({ session, row: rowByKey.get(session.id) }))
+              .filter((entry) => entry.row)
+            if (!groupRows.length) return null
+            const groupLeaving = groupRows.every((entry) => entry.row.leaving)
+            return (
+              <div key={group.id} className="mc-group" data-mc-leaving={groupLeaving ? 'true' : undefined}>
+                {groupLeaving ? null : <div className="mc-group-label">{t(`list.${group.id}`)}</div>}
+                {groupRows.map(({ session, row }) => {
+                  const leaving = Boolean(row.leaving)
+                  const multi = !leaving && selectedIds.has(session.id)
+                  const active = !leaving && session.id === selectedId
+                  return (
+                    <SessionRow
+                      key={session.id}
+                      session={session}
+                      leaving={leaving}
+                      leavingStyle={row.style}
+                      active={active}
+                      multi={multi}
+                      renaming={renamingId === session.id}
+                      renameDraft={renameDraft}
+                      t={t}
+                      onSelect={(event) => selectRow(session, event)}
+                      viewActive={active}
+                      onContextMenu={(event) => {
+                        if (!selectedIds.has(session.id)) {
+                          setSelectedIds(new Set([session.id]))
+                          setSelectedId(session.id)
+                          setAnchorId(session.id)
+                        }
+                        openMenu(event, menuFor(session))
+                      }}
+                      onRenameChange={setRenameDraft}
+                      onRenameCommit={() => commitRename(session)}
+                      onRenameCancel={() => setRenamingId('')}
+                      onPrefetch={() => prefetchSessionDetail(session.id)}
+                    />
+                  )
+                })}
+              </div>
+            )
+          })}
         </div>
 
         <div className="mc-side-foot">
-          {selectedIds.size > 1 ? (
-            <div className="mc-foot-meta">已选 {selectedIds.size} 项</div>
-          ) : null}
+          <div className={`mc-multi-bar${selectedIds.size > 1 ? ' is-on' : ''}`}
+            aria-hidden={selectedIds.size > 1 ? undefined : 'true'}>
+            <div className="mc-multi-bar-inner">
+              <div className="mc-foot-meta">已选 {selectedIds.size} 项</div>
+            </div>
+          </div>
           {health.depsReady === false ? (
             <div className="mc-side-card" data-tone="warn">
               <strong>缺少采集组件</strong>
@@ -499,13 +598,15 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
         </div>
       </aside>
 
-      <section className="mc-content">
-        {selected ? (
+      <section className="mc-content" data-switching={selectedId && selectedId !== viewId ? 'true' : undefined}
+        aria-busy={selectedId && selectedId !== viewId ? 'true' : undefined}>
+        {viewSession ? (
           <SessionDetail
-            key={selected.id}
-            sessionId={selected.id}
-            summary={selected}
+            key={viewId}
+            sessionId={viewId}
+            summary={viewSession}
             t={t}
+            active={active}
             backendStopped={backendStopped}
             onBackendRefresh={onStatusRefresh}
             focus={detailFocus}
@@ -543,7 +644,7 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
 }
 
 function SessionRow({
-  session, active, multi, renaming, renameDraft, t,
+  session, active, viewActive = true, multi, renaming, renameDraft, t, leaving = false, leavingStyle = null,
   onSelect, onContextMenu, onRenameChange, onRenameCommit, onRenameCancel, onPrefetch
 }) {
   const info = kindInfo(session.kind)
@@ -555,10 +656,10 @@ function SessionRow({
   const dotState = tone === 'ok' ? 'ok' : tone === 'error' ? 'error' : (tone === 'busy' || tone === 'warn') ? 'warn' : 'idle'
   const [tick, setTick] = React.useState(() => Date.now())
   React.useEffect(() => {
-    if (!recording) return undefined
+    if (!recording || !viewActive) return undefined
     const timer = setInterval(() => setTick(Date.now()), 1000)
     return () => clearInterval(timer)
-  }, [recording])
+  }, [recording, viewActive])
   const counts = []
   if (session.transcripts) counts.push(`${session.transcripts} 段`)
   if ((session.kind || 'live') !== 'meeting' && session.screenshots) counts.push(`${session.screenshots} 张截图`)
@@ -574,7 +675,9 @@ function SessionRow({
   ].filter(Boolean).join(' · ')
   if (renaming) {
     return (
-      <div className="mc-item" data-active={active} data-multi={multi} role="listitem">
+      <div className={`mc-item${leaving ? ' is-leaving' : ''}`} data-active={active} data-multi={multi} role="listitem"
+        data-exit-id={session.id} data-mc-leaving={leaving ? 'true' : undefined}
+        aria-hidden={leaving ? 'true' : undefined} style={leaving ? leavingStyle : undefined}>
         <span className={`mc-kind-dot mc-kind-${info.tone}`} aria-hidden="true" />
         <span className="mc-item-main">
           <input
@@ -598,9 +701,14 @@ function SessionRow({
   return (
     <button
       type="button"
-      className="mc-item"
+      className={`mc-item${leaving ? ' is-leaving' : ''}`}
       data-active={active}
       data-multi={multi}
+      data-exit-id={session.id}
+      data-mc-leaving={leaving ? 'true' : undefined}
+      aria-hidden={leaving ? 'true' : undefined}
+      tabIndex={leaving ? -1 : undefined}
+      style={leaving ? leavingStyle : undefined}
       aria-pressed={multi}
       aria-current={active ? 'true' : undefined}
       onClick={onSelect}

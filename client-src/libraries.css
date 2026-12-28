@@ -10,7 +10,7 @@
   box-shadow: var(--mc-shadow);
   color: var(--dsw-alias-label-secondary); font: inherit; font-size: var(--mc-fs-md);
   cursor: pointer; white-space: nowrap; max-width: 180px;
-  transition: background .16s ease, color .16s ease;
+  transition: background var(--mc-dur-sm) var(--mc-ease-default), color var(--mc-dur-sm) var(--mc-ease-default);
 }
 .mc-lib-trigger:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 .mc-lib-trigger:disabled { cursor: default; opacity: .7; }
@@ -169,7 +169,7 @@
 .mc-lib-modal > .mc-lib-panel { padding: var(--mc-sp-3) var(--mc-sp-4) var(--mc-sp-4); overflow: auto; }
 
 /* 资料空间行新增/刷新入场 */
-.mc-lib-row, .mc-lib-card { animation: mc-lib-fade-in .18s cubic-bezier(.22,.82,.24,1) both; }
+.mc-lib-row, .mc-lib-card { animation: mc-lib-fade-in var(--mc-dur-180) var(--mc-ease) both; }
 @keyframes mc-lib-fade-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: translateY(0); } }
-.mc-lib-tool, .mc-lib-trigger, .mc-lib-hint button { transition: background-color .14s ease, color .14s ease, transform .1s ease; }
+.mc-lib-tool, .mc-lib-trigger, .mc-lib-hint button { transition: background-color var(--mc-dur-fast) var(--mc-ease-default), color var(--mc-dur-fast) var(--mc-ease-default), transform var(--mc-dur-xs) var(--mc-ease-default); }
 .mc-lib-tool:not(:disabled):active, .mc-lib-trigger:not(:disabled):active, .mc-lib-hint button:active { transform: scale(.97); }

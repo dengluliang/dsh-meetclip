@@ -1,0 +1,88 @@
+PASS: residual interaction checks
+{
+  "results": {
+    "popoverExit": [
+      {
+        "t": 0,
+        "count": 1
+      },
+      {
+        "t": 60,
+        "count": 1
+      },
+      {
+        "t": 140,
+        "count": 1
+      },
+      {
+        "t": 240,
+        "count": 0
+      }
+    ],
+    "tooltipStyled": {
+      "background": "rgb(29, 29, 31)",
+      "padding": "5px 8px",
+      "animation": "mcuiFadeIn",
+      "rule": true
+    },
+    "keyboardContextMenu": {
+      "left": 140,
+      "top": 188,
+      "center": {
+        "x": 138,
+        "y": 192.234375
+      },
+      "openedNearCenter": true
+    },
+    "pointerDragEscape": {
+      "dragging": 1,
+      "orderBefore": "a,b,c",
+      "orderAfter": "a,b,c",
+      "cancelled": true
+    },
+    "sortControl": {
+      "changed": true,
+      "recent": "highlight-2|highlight-1|session-s1|session-s2|session-s3|session-s4|session-s5|session-s6|session-s7|session-s8",
+      "longest": "session-s4|session-s2|session-s3|session-s5|session-s6|session-s8|session-s1|highlight-2|highlight-1|session-s7"
+    },
+    "noteFocusTry": {
+      "active": "mc-note-editor-input",
+      "disabled": false,
+      "rect": {
+        "x": 71.11000061035156,
+        "y": 345.73748779296875,
+        "width": 265.780029296875,
+        "height": 89.24002075195312,
+        "top": 345.73748779296875,
+        "right": 336.89002990722656,
+        "bottom": 434.9775085449219,
+        "left": 71.11000061035156
+      }
+    },
+    "noteEditorTyped": "未保存的测试内容",
+    "noteEditorFocus": "mc-note-editor-input",
+    "noteEditorConfirm": {
+      "editorStillOpen": true,
+      "dialogText": "放弃未保存的修改？\n\n关闭后，这次编辑的内容不会保留。\n\n继续编辑\n放弃修改"
+    },
+    "noteEditorExit": {
+      "editorAfterKeep": 1,
+      "editorExit": [
+        {
+          "t": 0,
+          "count": 1
+        },
+        {
+          "t": 80,
+          "count": 1
+        },
+        {
+          "t": 200,
+          "count": 0
+        }
+      ]
+    }
+  },
+  "errors": [],
+  "failures": []
+}

@@ -1,0 +1,30 @@
+PASS: pack undo bar enter/exit checks
+{
+  "opened": {
+    "text": "已新建「卡包 1」撤销",
+    "state": "open",
+    "animation": "mc-pack-undo-in",
+    "duration": "0.24s",
+    "packs": 1
+  },
+  "exit": [
+    {
+      "t": 0,
+      "count": 1,
+      "state": "closed"
+    },
+    {
+      "t": 80,
+      "count": 1,
+      "state": "closed"
+    },
+    {
+      "t": 200,
+      "count": 0,
+      "state": ""
+    }
+  ],
+  "packsAfter": 0,
+  "errors": [],
+  "failures": []
+}

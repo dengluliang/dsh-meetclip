@@ -1,0 +1,156 @@
+{
+  "generatedAt": "2026-12-28T15:04:52.626Z",
+  "environment": {
+    "chrome": "Google Chrome 159.0.8154.113",
+    "node": "v24.19.0",
+    "platform": "darwin",
+    "arch": "arm64",
+    "viewport": "1440x1000",
+    "cpuThrottleRate": 4,
+    "samplesPerScenario": 12,
+    "loadSamples": 5,
+    "harness": "build/journey-preview.html?scene=home (real Panel, mocked fetch, generated from current client-src)"
+  },
+  "scenarios": {
+    "initialHomeReadyMs": {
+      "samples": 4,
+      "median": 90,
+      "p95": 99,
+      "min": 86,
+      "max": 99,
+      "raw": [
+        99,
+        86,
+        93,
+        90
+      ]
+    },
+    "searchOpenCloseMs": {
+      "open": {
+        "samples": 11,
+        "median": 26.1,
+        "p95": 57.8,
+        "min": 21.1,
+        "max": 57.8,
+        "raw": [
+          23.4,
+          23.1,
+          23.9,
+          57.8,
+          21.1,
+          53.1,
+          30.2,
+          26.1,
+          26.2,
+          26.1,
+          25.5
+        ]
+      },
+      "close": {
+        "samples": 11,
+        "median": 19.3,
+        "p95": 30.5,
+        "min": 16.4,
+        "max": 30.5,
+        "raw": [
+          19.4,
+          20,
+          22.2,
+          18.9,
+          19.3,
+          30.5,
+          16.6,
+          16.9,
+          16.4,
+          17.4,
+          25.3
+        ]
+      }
+    },
+    "helpDialogOpenCloseMs": {
+      "open": {
+        "samples": 11,
+        "median": 25.6,
+        "p95": 27.2,
+        "min": 24.5,
+        "max": 27.2,
+        "raw": [
+          26.1,
+          25.6,
+          26.5,
+          25.3,
+          25,
+          26,
+          27.2,
+          25.1,
+          24.5,
+          26.8,
+          25.3
+        ]
+      },
+      "close": {
+        "samples": 11,
+        "median": 17,
+        "p95": 17.6,
+        "min": 15.7,
+        "max": 17.6,
+        "raw": [
+          16.2,
+          17.1,
+          17.2,
+          17.4,
+          17.4,
+          15.7,
+          17,
+          17.6,
+          16.7,
+          17,
+          16.4
+        ]
+      }
+    },
+    "topbarViewSwitchMs": {
+      "toLibrary": {
+        "samples": 11,
+        "median": 24.2,
+        "p95": 41,
+        "min": 21.5,
+        "max": 41,
+        "raw": [
+          41,
+          37.2,
+          23.8,
+          21.5,
+          35.3,
+          36.9,
+          22.5,
+          23.7,
+          31.9,
+          24.2,
+          21.7
+        ]
+      },
+      "toHome": {
+        "samples": 11,
+        "median": 49.7,
+        "p95": 51.3,
+        "min": 39.6,
+        "max": 51.3,
+        "raw": [
+          50.4,
+          49.9,
+          50.2,
+          39.6,
+          51.3,
+          48.2,
+          49.6,
+          40.1,
+          50.3,
+          49.5,
+          49.7
+        ]
+      }
+    }
+  },
+  "pageErrors": []
+}

@@ -22,6 +22,14 @@ const KINDS = ['launch', 'video', 'meeting', 'doc']
 const AUTO_PREVIEW_DELAY = 400
 const AUTO_PREVIEW_CONCURRENCY = 3
 
+// 同一个采集表单可能同时出现在弹窗和内联面板里，错误 id 必须按实例唯一。
+let formSerial = 0
+function useFormId() {
+  const ref = React.useRef(0)
+  if (!ref.current) ref.current = ++formSerial
+  return ref.current
+}
+
 export function NewCaptureDialog({ t, onClose, onCreated, onSubmitted, statusData, initialUrl = '', initialUrls = null, initialKind = '' }) {
   const [busy, setBusy] = React.useState(false)
   const [kind, setKind] = React.useState(() => {
@@ -141,6 +149,9 @@ export function NewCaptureDialog({ t, onClose, onCreated, onSubmitted, statusDat
 }
 
 export function LaunchForm({ t, health, initialUrl = '', onClose, onCreated, onBusyChange }) {
+  const formId = useFormId()
+  const launchErrorId = `mc-launch-error-${formId}`
+  const previewErrorId = `mc-launch-preview-error-${formId}`
   const [url, setUrl] = React.useState(initialUrl)
   const [result, setResult] = React.useState(null)
   const [checking, setChecking] = React.useState(false)
@@ -213,21 +224,32 @@ export function LaunchForm({ t, health, initialUrl = '', onClose, onCreated, onB
   }
 
   const canSubmit = Boolean(result?.ok) && !checking && !submitting && !createdId && health?.depsReady !== false
+  const previewFailed = Boolean(result && !result.ok)
+  const launchInvalid = Boolean(error) || previewFailed
+  const launchDescribedBy = [error ? launchErrorId : '', previewFailed ? previewErrorId : '']
+    .filter(Boolean).join(' ')
 
   return (
     <div className="mc-new-form">
       <p className="mc-card-text">{t('new.launchHint')}</p>
       <label className="mc-form-row">
         <span>{t('new.url')}</span>
-        <input className="mc-input" value={url} onChange={(event) => { setUrl(event.target.value); setError('') }}
+        <input className={`mc-input${launchInvalid ? ' mc-invalid' : ''}`} value={url}
+          onChange={(event) => {
+            setUrl(event.target.value)
+            setError('')
+            // 改链接后旧的预检结果（成功或失败）都不再对应当前输入，
+            // 不能继续用旧结果放行提交。
+            setResult(null)
+          }}
           placeholder="https://live.bilibili.com/… 或 https://live.douyin.com/…" spellCheck={false} autoFocus
-          aria-invalid={error ? 'true' : undefined} aria-describedby={error ? 'mc-launch-error' : undefined} />
+          aria-invalid={launchInvalid ? 'true' : undefined} aria-describedby={launchDescribedBy || undefined} />
       </label>
 
       {checking ? <div className="mc-inline-note">{t('new.checking')}</div> : null}
       {error ? (
         <div className="mc-error-row">
-          <span className="mc-error-text" role="alert" id="mc-launch-error">{error}</span>
+          <span className="mc-error-text" role="alert" id={launchErrorId}>{error}</span>
           {createdId ? null : (
             <button type="button" className="mc-button mc-button-small" onClick={() => setCheckNonce((value) => value + 1)}>重试预检</button>
           )}
@@ -242,7 +264,9 @@ export function LaunchForm({ t, health, initialUrl = '', onClose, onCreated, onB
             <span>{[result.uploader, result.category, result.message].filter(Boolean).join(' · ')}</span>
             {result.started_at ? <span>开播 {dateTime(result.started_at)}</span> : null}
             {result.status ? <span>{({ live: '直播中', not_started: '尚未开播', replay: '轮播回放', invalid: '链接无效', unreachable: '暂时无法连接' })[result.status] || result.status}</span> : null}
-            {result.ok ? <span className="mc-ok-text">{t('new.ready')}</span> : <span className="mc-error-text">{result.message || t('new.failed')}</span>}
+            {result.ok
+              ? <span className="mc-ok-text">{t('new.ready')}</span>
+              : <span className="mc-error-text" role="alert" id={previewErrorId}>{result.message || t('new.failed')}</span>}
           </div>
         </div>
       ) : null}
@@ -270,6 +294,10 @@ export function LaunchForm({ t, health, initialUrl = '', onClose, onCreated, onB
 }
 
 export function VideoForm({ t, options, initialUrl = '', initialText = '', batch = null, onClose, onCreated, onSubmitted, onBusyChange }) {
+  const formId = useFormId()
+  const linksHintId = `mc-video-links-hint-${formId}`
+  const videoErrorId = `mc-video-error-${formId}`
+  const trackErrorPrefix = `mc-video-track-error-${formId}`
   // initialText 是一批链接：填进表单就等于用户已经决定了，直接进自动预读队列。
   const [text, setText] = React.useState(initialText || initialUrl)
   const [entries, setEntries] = React.useState([])
@@ -377,6 +405,7 @@ export function VideoForm({ t, options, initialUrl = '', initialText = '', batch
 
   function updateText(next) {
     setText(next)
+    if (error) setError('')
     // 上一轮的结果只是提示：开始贴下一批时收起。失败/队列满的行还留在输入框里，结果继续显示。
     const pending = result?.rows?.some((row) => !row.ok && !row.duplicate)
     if (!pending) setResult(null)
@@ -386,7 +415,11 @@ export function VideoForm({ t, options, initialUrl = '', initialText = '', batch
   function removeEntry(url) {
     startedRef.current.delete(url)
     queueRef.current = queueRef.current.filter((item) => item !== url)
-    updateText(text.split('\n').filter((line) => !line.includes(url)).join('\n').replace(/\n{3,}/g, '\n\n').trim())
+    const lines = text.split('\n')
+    // 按解析后的完整 URL 匹配，别用 includes：一个短链是另一个链接前缀时会误删别的卡片。
+    const index = lines.findIndex((line) => parseLinks(line).accepted.some((row) => row.url === url))
+    if (index >= 0) lines.splice(index, 1)
+    updateText(lines.join('\n').replace(/\n{3,}/g, '\n\n').trim())
   }
 
   function pasteLinks(event) {
@@ -460,6 +493,11 @@ export function VideoForm({ t, options, initialUrl = '', initialText = '', batch
   const submittable = submittableEntries(entries)
   const duplicateCount = entries.filter((entry) => entry.existing).length
   const canSubmit = submittable.length > 0 && !submitting && entries.every((entry) => !entry.loading)
+  // 输入框有内容却没有解析出任何可导入链接时，这是一个字段级校验错误，而不是普通空态。
+  const noLinks = Boolean(text.trim()) && entries.length === 0
+  const linksInvalid = noLinks || Boolean(error)
+  const linksDescribedBy = [noLinks ? linksHintId : '', error ? videoErrorId : '']
+    .filter(Boolean).join(' ')
   const summaryParts = []
   if (result?.summary) {
     if (result.summary.added) summaryParts.push(t('new.addedCount').replace('{n}', String(result.summary.added)))
@@ -474,14 +512,16 @@ export function VideoForm({ t, options, initialUrl = '', initialText = '', batch
           ? t('new.batchVideoHint').replace('{title}', batch?.title || '批量视频').replace('{n}', String(batchTotal))
           : t('new.videoHint')}
       </p>
-      <textarea ref={textareaRef} className="mc-input mc-textarea" value={text}
+      <textarea ref={textareaRef} className={`mc-input mc-textarea${linksInvalid ? ' mc-invalid' : ''}`} value={text}
         onChange={(event) => updateText(event.target.value)} onPaste={pasteLinks}
-        placeholder={'https://www.bilibili.com/video/…\nhttps://www.youtube.com/watch?v=…'} spellCheck={false} rows={4} />
-      {parsed.total && (skippedText || !entries.length) ? (
-        <p className="mc-foot-meta" role="status">
-          {entries.length
-            ? `已跳过：${skippedText}`
-            : `没识别到可导入的视频链接${skippedText ? `（${skippedText}）` : ''}`}
+        placeholder={'https://www.bilibili.com/video/…\nhttps://www.youtube.com/watch?v=…'} spellCheck={false} rows={4}
+        aria-label="视频链接" aria-invalid={linksInvalid ? 'true' : undefined}
+        aria-describedby={linksDescribedBy || undefined} />
+      {noLinks || (parsed.total && skippedText) ? (
+        <p className="mc-foot-meta" id={linksHintId} role={noLinks ? 'alert' : 'status'}>
+          {noLinks
+            ? `没识别到可导入的视频链接${skippedText ? `（${skippedText}）` : ''}`
+            : `已跳过：${skippedText}`}
         </p>
       ) : null}
       {entries.some((entry) => entry.platform === 'douyin') ? (
@@ -490,8 +530,8 @@ export function VideoForm({ t, options, initialUrl = '', initialText = '', batch
         </div>
       ) : null}
 
-      {entries.map((entry) => (
-        <VideoEntry key={entry.url} t={t} entry={entry}
+      {entries.map((entry, index) => (
+        <VideoEntry key={entry.url} t={t} entry={entry} index={index} trackErrorPrefix={trackErrorPrefix}
           onRemove={() => removeEntry(entry.url)}
           onChangeTrack={(trackId) => setEntries((current) => current.map((item) => (item.url === entry.url ? { ...item, trackId } : item)))}
           onChangeMode={(mode) => setEntries((current) => current.map((item) => (item.url === entry.url ? { ...item, mode } : item)))}
@@ -506,9 +546,9 @@ export function VideoForm({ t, options, initialUrl = '', initialText = '', batch
         </p>
       ) : null}
 
-      {error ? <div className="mc-error-text" role="alert">{error}</div> : null}
+      {error ? <div className="mc-error-text" role="alert" id={videoErrorId}>{error}</div> : null}
       {result ? (
-        <div className="mc-result-list">
+        <div className="mc-result-list" role="status">
           {summaryParts.length ? (
             <div className="mc-result-summary">
               <span>
@@ -542,10 +582,12 @@ export function VideoForm({ t, options, initialUrl = '', initialText = '', batch
   )
 }
 
-function VideoEntry({ t, entry, onRemove, onChangeTrack, onChangeMode, onPreview }) {
+function VideoEntry({ t, entry, index, trackErrorPrefix, onRemove, onChangeTrack, onChangeMode, onPreview }) {
   const preview = entry.preview
   const tracks = preview?.subtitle_tracks || []
-  const needsTrack = preview?.subtitle_status === 'available' && tracks.length > 0 && !entry.trackId
+  // 只有「字幕优先」且确实有多种字幕可选时才需要用户明确选一种。
+  const needsTrack = entry.mode === 'auto' && preview?.subtitle_status === 'available' && tracks.length > 1 && !entry.trackId
+  const trackErrorId = `${trackErrorPrefix}-${index}`
   const [thumbFailed, setThumbFailed] = React.useState(false)
   React.useEffect(() => { setThumbFailed(false) }, [preview?.thumbnail])
   const thumbnail = thumbFailed ? '' : (preview?.thumbnail || '')
@@ -566,7 +608,7 @@ function VideoEntry({ t, entry, onRemove, onChangeTrack, onChangeMode, onPreview
         ) : entry.failure ? (
           <LoginRequiredNotice failure={entry.failure} platform={entry.failure.platform || preview?.platform || entry.platform}
             onRetry={onPreview} />
-        ) : entry.error ? <span className="mc-error-text">{entry.error}</span> : null}
+        ) : entry.error ? <span className="mc-error-text" role="alert">{entry.error}</span> : null}
         <div className="mc-entry-controls">
           {!entry.existing && preview?.ok && preview?.subtitle_status === 'available' ? (
             <>
@@ -575,11 +617,15 @@ function VideoEntry({ t, entry, onRemove, onChangeTrack, onChangeMode, onPreview
                 <option value="asr">语音识别</option>
               </select>
               {entry.mode === 'auto' && tracks.length > 1 ? (
-                <select className={`mc-input mc-select${needsTrack ? ' mc-invalid' : ''}`} value={entry.trackId} onChange={(event) => onChangeTrack(event.target.value)}>
+                <select className={`mc-input mc-select${needsTrack ? ' mc-invalid' : ''}`} value={entry.trackId}
+                  aria-label="字幕语言" aria-invalid={needsTrack ? 'true' : undefined}
+                  aria-describedby={needsTrack ? trackErrorId : undefined}
+                  onChange={(event) => onChangeTrack(event.target.value)}>
                   <option value="">请选择字幕语言</option>
                   {tracks.map((track) => <option key={track.id} value={track.id}>{track.title || track.language}</option>)}
                 </select>
               ) : null}
+              {needsTrack ? <span className="mc-error-text" id={trackErrorId} role="alert">请选择字幕语言</span> : null}
             </>
           ) : null}
           {!entry.existing && (entry.error || preview?.ok === false) && !entry.failure?.action ? (
@@ -597,6 +643,11 @@ function VideoEntry({ t, entry, onRemove, onChangeTrack, onChangeMode, onPreview
 }
 
 export function MeetingForm({ t, options, optionsError, initialFile = null, initialFiles = null, onClose, onCreated, onBusyChange }) {
+  const formId = useFormId()
+  const fileErrorId = `mc-meeting-file-error-${formId}`
+  const asrErrorId = `mc-meeting-asr-error-${formId}`
+  const optionsErrorId = `mc-meeting-options-error-${formId}`
+  const submitErrorId = `mc-meeting-error-${formId}`
   const [files, setFiles] = React.useState(() => initialMeetingFiles(initialFiles, initialFile))
   const [title, setTitle] = React.useState(() => {
     const initial = initialMeetingFiles(initialFiles, initialFile)
@@ -610,6 +661,7 @@ export function MeetingForm({ t, options, optionsError, initialFile = null, init
   const [submitting, setSubmitting] = React.useState(false)
   React.useEffect(() => { onBusyChange?.(submitting) }, [submitting, onBusyChange])
   const [error, setError] = React.useState('')
+  const [fileError, setFileError] = React.useState('')
   const [result, setResult] = React.useState(null)
 
   const asrReady = options?.asr_ready !== false
@@ -640,6 +692,7 @@ export function MeetingForm({ t, options, optionsError, initialFile = null, init
   async function choose() {
     if (busyUploading || submitting) return
     setError('')
+    setFileError('')
     setNotice('')
     try {
       const picked = await pickFile('media', { multiple: true })
@@ -647,7 +700,7 @@ export function MeetingForm({ t, options, optionsError, initialFile = null, init
         ? picked.paths
         : (picked?.path ? [picked.path] : [])
       if (!paths.length) {
-        if (picked && !picked.cancelled) setError(picked.error || t('settings.pickFailed'))
+        if (picked && !picked.cancelled) setFileError(picked.error || t('settings.pickFailed'))
         return
       }
       const merged = mergeMeetingFiles(files, filesFromPaths(paths))
@@ -657,7 +710,7 @@ export function MeetingForm({ t, options, optionsError, initialFile = null, init
         if (first && merged.files.length === 1) setTitle(titleFromName(first.name))
       }
     } catch (failure) {
-      setError(failure?.message || String(failure))
+      setFileError(failure?.message || String(failure))
     }
   }
 
@@ -715,10 +768,13 @@ export function MeetingForm({ t, options, optionsError, initialFile = null, init
     if (busyUploading || submitting) return
     const dropped = Array.from(event.dataTransfer?.files || [])
     if (!dropped.length) return
+    setError('')
+    setFileError('')
     addUploads(dropped)
   }
 
   function removeFile(key) {
+    if (error) setError('')
     setFiles((current) => current.filter((file) => file.key !== key))
   }
 
@@ -789,6 +845,8 @@ export function MeetingForm({ t, options, optionsError, initialFile = null, init
       </p>
       <div className="mc-file-field" data-filled={files.length ? 'true' : 'false'} data-drag={dragging ? 'true' : 'false'}
         title={t('new.meetingHint')}
+        role="group" aria-label="会议文件" aria-invalid={fileError ? 'true' : undefined}
+        aria-describedby={fileError ? fileErrorId : undefined}
         onDragOver={(event) => { event.preventDefault(); if (!dragging) setDragging(true) }}
         onDragLeave={(event) => { const next = event.relatedTarget; if (!next || !event.currentTarget.contains(next)) setDragging(false) }}
         onDrop={handleDrop}>
@@ -828,7 +886,7 @@ export function MeetingForm({ t, options, optionsError, initialFile = null, init
                     </span>
                   ) : null}
                   {file.status === 'error' ? (
-                    <span className="mc-file-error" title={file.error}>{file.error || t('new.uploadFailed')}</span>
+                    <span className="mc-file-error" title={file.error} role="alert">{file.error || t('new.uploadFailed')}</span>
                   ) : null}
                   <button type="button" className="mc-file-remove" aria-label={t('new.removeFile')} title={t('new.removeFile')}
                     disabled={busyUploading || submitting} onClick={() => removeFile(file.key)}>×</button>
@@ -838,6 +896,7 @@ export function MeetingForm({ t, options, optionsError, initialFile = null, init
           </ul>
         ) : null}
         {notice ? <div className="mc-file-note" role="status">{notice}</div> : null}
+        {fileError ? <div className="mc-error-text" role="alert" id={fileErrorId}>{fileError}</div> : null}
       </div>
 
       <div className="mc-field-pair">
@@ -854,11 +913,11 @@ export function MeetingForm({ t, options, optionsError, initialFile = null, init
         {languageField()}
       </div>
 
-      {!asrReady ? <div className="mc-error-text">{t('new.asrNotReady')}</div> : null}
-      {optionsError ? <div className="mc-error-text">{optionsError}</div> : null}
-      {error ? <div className="mc-error-text" role="alert">{error}</div> : null}
+      {!asrReady ? <div className="mc-error-text" role="status" id={asrErrorId}>{t('new.asrNotReady')}</div> : null}
+      {optionsError ? <div className="mc-error-text" role="alert" id={optionsErrorId}>{optionsError}</div> : null}
+      {error ? <div className="mc-error-text" role="alert" id={submitErrorId}>{error}</div> : null}
       {result?.rows?.length ? (
-        <div className="mc-result-list">
+        <div className="mc-result-list" role="status">
           {result.rows.map((row, index) => (
             <div key={index} className="mc-result-row">
               <span className={row.ok ? 'mc-ok-text' : 'mc-error-text'}>{row.ok ? '✓' : '×'}</span>
@@ -872,7 +931,8 @@ export function MeetingForm({ t, options, optionsError, initialFile = null, init
       <div className="mc-modal-actions">
         <button type="button" className="mc-button" disabled={submitting} onClick={onClose}>{t('new.cancel')}</button>
         <button type="button" className="mc-button" data-variant="primary" data-new-submit="true"
-          disabled={!canSubmit} onClick={submit}>
+          disabled={!canSubmit} aria-describedby={[!asrReady ? asrErrorId : '', error ? submitErrorId : ''].filter(Boolean).join(' ') || undefined}
+          onClick={submit}>
           {submitting
             ? t('new.checking')
             : multi ? t('new.importBatch').replace('{n}', String(files.length)) : t('new.submit')}

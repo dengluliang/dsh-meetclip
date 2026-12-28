@@ -16,7 +16,7 @@ import { MAX_MEETING_FILES, filesFromPaths, mergeMeetingFiles } from '../../lib/
 import { ContextMenuOverlay as ContextMenu, Menu, useContextMenu } from '../../interaction/menu.jsx'
 import { ConfirmDialog } from '../../interaction/dialog.jsx'
 import { Presence, PresenceContext } from '../../interaction/presence.jsx'
-import { useFlip } from '../../interaction/flip.js'
+import { useExitRows, useFlip, useInertWhileExiting } from '../../interaction/flip.js'
 import { useClipboardLink } from './useClipboardLink.js'
 import { AnimatedNumber } from '../../interaction/AnimatedNumber.jsx'
 import { prefersReducedMotion, withViewTransition } from '../../interaction/motion.js'
@@ -36,11 +36,105 @@ const PLATFORM_LABELS = { douyin: '抖音' }
 function PackUndoBar({ undo, onUndo }) {
   const exiting = React.useContext(PresenceContext)
   return (
-    <div className="mc-pack-undo" role="status" data-state={exiting ? 'closed' : 'open'}>
+    <div className="mc-pack-undo" role="status" data-state={exiting ? 'closed' : 'open'} inert={exiting}>
       <span>{undo.label}</span>
       <button type="button" onClick={onUndo}>撤销</button>
     </div>
   )
+}
+
+function HomeBoot() {
+  const exiting = React.useContext(PresenceContext)
+  return (
+    <div className="mc-home-boot" data-state={exiting ? 'closed' : 'open'} aria-hidden="true">
+      <div className="mc-home-skeleton mc-home-skeleton-hero" />
+      <div className="mc-home-skeleton-grid">
+        {[0, 1, 2, 3, 4, 5].map((index) => <div key={index} className="mc-home-skeleton" />)}
+      </div>
+    </div>
+  )
+}
+
+// C5：错误条与空态在 Presence 里多留一拍，用 grid 行高收起，避免把下文硬顶开。
+function HomeFold({ children }) {
+  const exiting = React.useContext(PresenceContext)
+  const rootRef = React.useRef(null)
+  useInertWhileExiting(rootRef, exiting)
+  return (
+    <div ref={rootRef} className="mc-fold" data-state={exiting ? 'closed' : 'open'}>
+      <div className="mc-fold-inner">{children}</div>
+    </div>
+  )
+}
+
+function HomeErrorBlock({ error, onRetry }) {
+  return (
+    <HomeFold>
+      <div className="mc-home-error">
+        <span>摘录墙加载失败：{error}</span>
+        <button type="button" className="mc-home-ghost" onClick={onRetry}>重试</button>
+      </div>
+    </HomeFold>
+  )
+}
+
+function HomeEmptyBlock({ filterEmpty, t, onNewCapture, onShowAll }) {
+  return (
+    <HomeFold>
+      {filterEmpty ? (
+        <div className="mc-home-empty mc-home-empty-filter">
+          <h2>没有符合条件的摘录</h2>
+          <p>换一个筛选，或者回到全部。</p>
+          <button type="button" className="mc-home-ghost" onClick={onShowAll}>查看全部</button>
+        </div>
+      ) : <Empty t={t} onNewCapture={onNewCapture} />}
+    </HomeFold>
+  )
+}
+
+// 剪贴板建议条：状态清空后由 Presence 挂一小会儿，用 data-state=closed 播退场。
+// 退场时 inert，避免同一条链接被连点两次（例如重复打开「转录」表单）。
+function ClipSuggest({ clipboard }) {
+  const exiting = React.useContext(PresenceContext)
+  const rootRef = React.useRef(null)
+  useInertWhileExiting(rootRef, exiting)
+  if (clipboard.link) {
+    const link = clipboard.link
+    return (
+      <div ref={rootRef} className="mc-clip-suggest" role="status" aria-live="polite"
+        data-state={exiting ? 'closed' : 'open'}>
+        <span className="mc-clip-suggest-icon" aria-hidden="true">⧉</span>
+        <span className="mc-clip-suggest-text">
+          <strong>{link.label}</strong>
+          <span>{link.kind === 'doc' ? '链接已复制，存成链接卡片？' : '链接已复制，导入并转录？'}</span>
+        </span>
+        <button type="button" className="mc-clip-suggest-go" onClick={clipboard.accept}>
+          {link.kind === 'doc' ? '存卡片' : '转录'}
+        </button>
+        <button type="button" className="mc-clip-suggest-skip" onClick={clipboard.dismiss}>忽略</button>
+      </div>
+    )
+  }
+  if (clipboard.batch) {
+    const batch = clipboard.batch
+    return (
+      <div ref={rootRef} className="mc-clip-suggest" role="status" aria-live="polite"
+        data-state={exiting ? 'closed' : 'open'}>
+        <span className="mc-clip-suggest-icon" aria-hidden="true">⧉</span>
+        <span className="mc-clip-suggest-text">
+          <strong>识别到 {batch.urls.length} 条视频链接</strong>
+          <span>
+            {batch.labels.join(' · ')}
+            {batch.live ? ` · 另有 ${batch.live} 个直播间需单独采集` : ''}
+            {batch.truncated ? ` · 超出上限，只取前 ${batch.urls.length} 条` : ''}
+          </span>
+        </span>
+        <button type="button" className="mc-clip-suggest-go" onClick={clipboard.acceptBatch}>批量导入</button>
+        <button type="button" className="mc-clip-suggest-skip" onClick={clipboard.dismissBatch}>忽略</button>
+      </div>
+    )
+  }
+  return null
 }
 
 const EDITABLE_SELECTOR = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]'
@@ -129,7 +223,8 @@ function Cover({ item, sources, onBroken }) {
           if (index + 1 < sources.length) setIndex(index + 1)
           else onBroken()
         }} />
-      {item.status === 'recording' ? <span className="mc-home-live"><i />录制中</span> : null}
+      <span className="mc-home-live" data-visible={item.status === 'recording' ? 'true' : 'false'}
+        aria-hidden={item.status === 'recording' ? undefined : 'true'}><i />录制中</span>
       {item.duration ? <span className="mc-home-duration">{clock(item.duration)}</span> : null}
     </div>
   )
@@ -161,13 +256,16 @@ function SessionCard({ item, t, onOpen, onCopyLink, onDelete, onMenu,
       <div className="mc-home-card-body">
         <div className="mc-home-card-top">
           <span className={`mc-home-type-inline mc-home-tone-${info.tone}`}>{info.label}</span>
-          {active ? (
-            <span className="mc-home-active-pill" data-status={item.status}><i />{activeTaskLabel(item)}</span>
-          ) : (
-            <span className="mc-home-status" data-status={partialStatus ? 'partial' : item.status}>
+          <span className="mc-home-status-slot">
+            <span className="mc-home-active-pill" data-status={item.status}
+              data-visible={active ? 'true' : 'false'} aria-hidden={active ? undefined : 'true'}>
+              <i />{activeTaskLabel(item)}
+            </span>
+            <span className="mc-home-status" data-status={partialStatus ? 'partial' : item.status}
+              data-visible={active ? 'false' : 'true'} aria-hidden={active ? 'true' : undefined}>
               <i />{statusText(item.status, t, partialStatus)}
             </span>
-          )}
+          </span>
         </div>
         {renaming ? (
           <div className="mc-home-card-rename" onClick={(event) => event.stopPropagation()}>
@@ -283,7 +381,7 @@ function HighlightCard({ item, onOpen, onMenu }) {
   )
 }
 
-function Hero({ stats, items = [], t, onFilter, onOpenRecord, onCaptureCreated, onCaptureSubmitted, library = null, dataDir = '' }) {
+function Hero({ stats, items = [], t, onFilter, onOpenRecord, onCaptureCreated, onCaptureSubmitted, library = null, dataDir = '', active = true }) {
   const [text, setText] = React.useState('')
   const [hint, setHint] = React.useState('')
   const [capture, setCapture] = React.useState(null)
@@ -337,7 +435,19 @@ function Hero({ stats, items = [], t, onFilter, onOpenRecord, onCaptureCreated, 
     }
   }
 
+  // G3：内联采集提交中会锁住自己的 Esc/×，Hero 输入框的 Esc 也必须看同
+  // 一个 busy 标记，否则会直接卸载 panel 绕过锁。
+  function captureSubmitting() {
+    try {
+      return typeof document !== 'undefined'
+        && Boolean(document.querySelector('.mc-capture-inline[data-busy="true"]'))
+    } catch {
+      return false
+    }
+  }
+
   function closeCapture() {
+    if (captureSubmitting()) return
     setCapture(null)
     setHint('')
   }
@@ -405,7 +515,7 @@ function Hero({ stats, items = [], t, onFilter, onOpenRecord, onCaptureCreated, 
           onChange={(event) => { setText(event.target.value); if (hint) setHint('') }}
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
-              if (capture) closeCapture()
+              if (capture && !captureSubmitting()) closeCapture()
               return
             }
             if (event.key === 'Enter' && (event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229)) {
@@ -425,6 +535,7 @@ function Hero({ stats, items = [], t, onFilter, onOpenRecord, onCaptureCreated, 
           <CaptureInline
             key={`${capture.type}-${capture.url || (capture.files || []).map((file) => file.path).join('|') || capture.file?.path || ''}`}
             t={t}
+            active={active}
             type={capture.type}
             url={capture.url || ''}
             file={capture.file || null}
@@ -547,7 +658,7 @@ function FilterChip({ filter, kind, count, onPick }) {
   )
 }
 
-export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast, onCaptureCreated,
+export function HomePage({ t, active = true, revision = 0, onOpenRecord, onNewCapture, onToast, onCaptureCreated,
   batchFocus = null, onBatchFocusHandled, packFocus = null, onPackFocusHandled,
   noteFocus = null, onNoteFocusHandled,
   library = null, dataDir = '' }) {
@@ -628,7 +739,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
     ...(data?.documents || []).map((doc) => doc.url).filter(Boolean)
   ], [items, data])
   const clipboard = useClipboardLink({
-    enabled: true,
+    enabled: active,
     paused: Boolean(confirm) || Boolean(openPackId) || Boolean(openBatchId) || Boolean(noteEditor),
     knownUrls,
     onAccept: (hit) => onNewCapture({ kind: hit.kind, url: hit.url }),
@@ -672,32 +783,39 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
     }
   }, [])
 
-  React.useEffect(() => { load(true) }, [load, revision, localRevision])
+  // 视图隐藏时停止所有首页轮询与刷新；切回时用当前 revision 重新拉一遍首屏。
+  React.useEffect(() => {
+    if (active) load(true)
+  }, [active, load, revision, localRevision])
 
   React.useEffect(() => {
+    if (!active) return undefined
     let cancelled = false
     stickyNotes().then((rows) => { if (!cancelled) setNotes(Array.isArray(rows) ? rows : []) }).catch(() => {})
     return () => { cancelled = true }
-  }, [revision, localRevision])
+  }, [active, revision, localRevision])
 
   React.useEffect(() => {
+    if (!active) return undefined
     let cancelled = false
     boardImages().then((rows) => { if (!cancelled) setImages(Array.isArray(rows) ? rows : []) }).catch(() => {})
     return () => { cancelled = true }
-  }, [revision, localRevision])
+  }, [active, revision, localRevision])
 
   React.useEffect(() => {
+    if (!active) return undefined
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') load(false)
     }, 30000)
     return () => clearInterval(timer)
-  }, [load])
+  }, [active, load])
 
   // 主界面 ⌘V：没在输入框/弹层里时，图片按图片卡流程贴到画板，文字落成便利签（列表自动转待办）。
   React.useEffect(() => {
     pasteHandlersRef.current = { addNote, addImages, toast: onToast }
   })
   React.useEffect(() => {
+    if (!active) return undefined
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
     function onPaste(event) {
       if (!event?.clipboardData || event.defaultPrevented) return
@@ -728,7 +846,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [])
+  }, [active])
 
   async function loadMore() {
     // 翻页到底、正在请求、上一次失败还没重试时，一律不再发请求。
@@ -772,22 +890,22 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
 
   React.useEffect(() => {
     const node = sentinel.current
-    if (!node || mode !== 'feed' || feedDone || typeof IntersectionObserver === 'undefined') return undefined
+    if (!active || !node || mode !== 'feed' || feedDone || typeof IntersectionObserver === 'undefined') return undefined
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) loadMore()
     }, { rootMargin: '400px' })
     observer.observe(node)
     return () => observer.disconnect()
-  }, [mode, items.length, more, feedDone, moreError])
+  }, [active, mode, items.length, more, feedDone, moreError])
 
   // 散落模式没有滚动容器，页脚的翻页观察器不会触发；进门就把剩余页拉完，
   // 否则记录超过 60 条时，第 61 条以后永远上不了墙。
   React.useEffect(() => {
-    if (mode !== 'scatter' || feedDone || more || moreError) return
+    if (!active || mode !== 'scatter' || feedDone || more || moreError) return
     if (items.length < FEED_PAGE_SIZE) return
     loadMore()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, items.length, feedDone, more, moreError])
+  }, [active, mode, items.length, feedDone, more, moreError])
 
   const batchMemberIds = React.useMemo(() => {
     const ids = new Set()
@@ -866,6 +984,10 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
     return showNotes
   }), [allEntries, kind, showHighlights, showNotes])
   const wallRef = React.useRef(null)
+  // C1: filter/remove cards keep a short absolute-positioned ghost so remaining
+  // cards reflow and FLIP immediately; the ghost is inert and never blocks input.
+  const wallExit = useExitRows(wallRef, entries, entryKey, { max: 60 })
+  const wallRows = wallExit.rows
   useFlip(wallRef, entries.map(entryKey).join('|'))
   const scatterSeenRef = React.useRef(false)
   React.useEffect(() => {
@@ -1590,17 +1712,6 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
     note: notes.length,
     pack: packs.length
   }
-  if (loading && !data) {
-    return (
-      <div className="mc-home" ref={homeRef}>
-        <div className="mc-home-skeleton mc-home-skeleton-hero" />
-        <div className="mc-home-skeleton-grid">
-          {[0, 1, 2, 3, 4, 5].map((index) => <div key={index} className="mc-home-skeleton" />)}
-        </div>
-      </div>
-    )
-  }
-
   function askDelete(item) {
     if (!item || isActiveTask(item)) return
     setConfirm({
@@ -1814,7 +1925,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
 
   const hero = <Hero stats={data?.stats} items={items} t={t} onFilter={pickKind} onOpenRecord={onOpenRecord}
     onCaptureCreated={onCaptureCreated}
-    onCaptureSubmitted={() => load(false)} library={library} dataDir={dataDir} />
+    onCaptureSubmitted={() => load(false)} library={library} dataDir={dataDir} active={active} />
   function docMenu(doc, event) {
     const pinKey = `doc-${doc.id || (doc.key ? `doc:${doc.key}` : '')}`
     openMenu(event, [
@@ -1882,19 +1993,25 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
 
   const scatterVisible = mode === 'scatter' && allEntries.length > 0
   const effectiveMode = scatterVisible ? 'scatter' : 'feed'
+  const booting = loading && !data
 
   return (
-    <div className={`mc-home ${effectiveMode === 'scatter' ? 'is-scatter' : 'is-feed'}`} ref={homeRef}>
+    <div className={`mc-home ${effectiveMode === 'scatter' ? 'is-scatter' : 'is-feed'}${booting ? ' is-booting' : ''}`} ref={homeRef}>
+      {/* C5: hold the first-load skeleton for a short fade while the real page
+          is already mounted underneath, instead of swapping the two branches. */}
+      <Presence open={booting} duration={220}>
+        {booting ? <HomeBoot /> : null}
+      </Presence>
+      {booting ? null : (
+        <>
       {scatterVisible ? (
         <>
-          {error ? (
-            <div className="mc-home-error">
-              <span>摘录墙加载失败：{error}</span>
-              <button type="button" className="mc-home-ghost" onClick={() => load(true)}>重试</button>
-            </div>
-          ) : null}
-          <SetupProgressCards variant="scatter" revision={localRevision} />
+          <Presence open={Boolean(error)} duration={240}>
+            {error ? <HomeErrorBlock error={error} onRetry={() => load(true)} /> : null}
+          </Presence>
+          <SetupProgressCards variant="scatter" revision={localRevision} active={active} />
           <ScatterCanvas
+            active={active}
             skipInitialEntrance={scatterSeenRef.current && mode === 'scatter'}
             entries={allEntries}
             visibleKeys={visibleKeys}
@@ -1916,37 +2033,38 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
       ) : (
         <div className="mc-home-scroll">
           {hero}
-          <SetupProgressCards variant="feed" revision={localRevision} />
-          {error ? (
-            <div className="mc-home-error">
-              <span>摘录墙加载失败：{error}</span>
-              <button type="button" className="mc-home-ghost" onClick={() => load(true)}>重试</button>
-            </div>
-          ) : null}
-          {!error && entries.length === 0 ? (data?.stats?.total ? (
-          <div className="mc-home-empty mc-home-empty-filter">
-            <h2>没有符合条件的摘录</h2>
-            <p>换一个筛选，或者回到全部。</p>
-            <button type="button" className="mc-home-ghost" onClick={() => pickKind('all')}>查看全部</button>
-          </div>
-        ) : <Empty t={t} onNewCapture={onNewCapture} />) : null}
-          {entries.length > 0 ? (
+          <SetupProgressCards variant="feed" revision={localRevision} active={active} />
+          <Presence open={Boolean(error)} duration={240}>
+            {error ? <HomeErrorBlock error={error} onRetry={() => load(true)} /> : null}
+          </Presence>
+          <Presence open={!error && entries.length === 0 && wallRows.length === 0} duration={240}>
+            {!error && entries.length === 0 && wallRows.length === 0 ? (
+              <HomeEmptyBlock filterEmpty={Boolean(data?.stats?.total)} t={t}
+                onNewCapture={onNewCapture} onShowAll={() => pickKind('all')} />
+            ) : null}
+          </Presence>
+          {wallRows.length > 0 ? (
             <div className={`mc-home-wall${wallIntro ? ' mc-home-wall--initial' : ''}`} ref={wallRef}>
-              {entries.map((entry) => {
+              {wallRows.map((row) => {
+                const entry = row.item
                 const pinned = Boolean(pins[`${entry.type}-${entry.item.id}`])
                 const active = (entry.type === 'session' && isActiveTask(entry.item))
                   || (entry.type === 'batch' && Number(entry.item.active) > 0)
                   || (entry.type === PACK_TYPE && Number(entry.item.active_count) > 0)
                 return (
-                  <div className={`mc-home-cell${pinned ? ' is-pinned' : ''}${pinned && pinFlash === `${entry.type}-${entry.item.id}` ? ' is-pinning' : ''}${active ? ' is-active' : ''}`}
-                    data-flip-id={entryKey(entry)}
+                  <div className={`mc-home-cell${pinned ? ' is-pinned' : ''}${pinned && pinFlash === `${entry.type}-${entry.item.id}` ? ' is-pinning' : ''}${active ? ' is-active' : ''}${row.leaving ? ' is-leaving' : ''}`}
+                    data-flip-id={row.leaving ? undefined : entryKey(entry)}
+                    data-exit-id={entryKey(entry)}
+                    data-mc-leaving={row.leaving ? 'true' : undefined}
+                    aria-hidden={row.leaving ? 'true' : undefined}
+                    style={row.style}
                     data-active={active ? 'true' : undefined}
                     data-batch-id={entry.type === 'batch' ? entry.item.id : undefined}
                     data-note-id={entry.type === 'note' ? entry.item.id : undefined}
                     data-pack-id={entry.type === PACK_TYPE ? entry.item.id : undefined}
                     key={`${entry.type}-${entry.item.id}`}>
-                    {pinned ? <PinMark /> : null}
-                    {renderEntry(entry)}
+                    {pinned && !row.leaving ? <PinMark /> : null}
+                    {renderEntry(entry, row.leaving ? { packMode: true } : undefined)}
                   </div>
                 )
               })}
@@ -1992,33 +2110,9 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
         <span className="mc-home-dock-count">{count} 条</span>
         <button type="button" className="mc-home-add" aria-label="新建采集" title="新建采集" onClick={() => onNewCapture({})}>＋</button>
       </div>
-      {clipboard.link ? (
-        <div className="mc-clip-suggest" role="status" aria-live="polite">
-          <span className="mc-clip-suggest-icon" aria-hidden="true">⧉</span>
-          <span className="mc-clip-suggest-text">
-            <strong>{clipboard.link.label}</strong>
-            <span>{clipboard.link.kind === 'doc' ? '链接已复制，存成链接卡片？' : '链接已复制，导入并转录？'}</span>
-          </span>
-          <button type="button" className="mc-clip-suggest-go" onClick={clipboard.accept}>
-            {clipboard.link.kind === 'doc' ? '存卡片' : '转录'}
-          </button>
-          <button type="button" className="mc-clip-suggest-skip" onClick={clipboard.dismiss}>忽略</button>
-        </div>
-      ) : clipboard.batch ? (
-        <div className="mc-clip-suggest" role="status" aria-live="polite">
-          <span className="mc-clip-suggest-icon" aria-hidden="true">⧉</span>
-          <span className="mc-clip-suggest-text">
-            <strong>识别到 {clipboard.batch.urls.length} 条视频链接</strong>
-            <span>
-              {clipboard.batch.labels.join(' · ')}
-              {clipboard.batch.live ? ` · 另有 ${clipboard.batch.live} 个直播间需单独采集` : ''}
-              {clipboard.batch.truncated ? ` · 超出上限，只取前 ${clipboard.batch.urls.length} 条` : ''}
-            </span>
-          </span>
-          <button type="button" className="mc-clip-suggest-go" onClick={clipboard.acceptBatch}>批量导入</button>
-          <button type="button" className="mc-clip-suggest-skip" onClick={clipboard.dismissBatch}>忽略</button>
-        </div>
-      ) : null}
+      <Presence open={Boolean(clipboard.link || clipboard.batch)} duration={180}>
+        {clipboard.link || clipboard.batch ? <ClipSuggest clipboard={clipboard} /> : null}
+      </Presence>
       <Presence open={Boolean(packUndo)}>
         {packUndo ? <PackUndoBar key={packUndo.id} undo={packUndo} onUndo={runPackUndo} /> : null}
       </Presence>
@@ -2089,6 +2183,8 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
         />
       ) : null}
       </Presence>
+        </>
+      )}
     </div>
   )
 }

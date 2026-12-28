@@ -142,36 +142,74 @@ export function nudgeOutOf(node, obstacles, gap = SCATTER_GAP, maxSteps = 48) {
   return next
 }
 
-function stillOverlapping(items, hero, gap) {
-  for (const node of items) {
-    if (node.fixed) continue
-    if (rectOverlap(node, hero, gap)) return true
+const GRID_BIAS = 1 << 21
+const GRID_STRIDE = 1 << 23
+
+function gridKey(cx, cy) {
+  // 坐标超出安全范围时退回字符串键，避免极端的持久化坐标把两格挤成同一键。
+  if (cx < -GRID_BIAS || cx >= GRID_BIAS || cy < -GRID_BIAS || cy >= GRID_BIAS) return `${cx},${cy}`
+  return (cx + GRID_BIAS) * GRID_STRIDE + (cy + GRID_BIAS)
+}
+
+/**
+ * 已落位卡片的占位网格。格子边长大于最大卡片的宽/高 + gap，
+ * 所以任何可能与候选落点重叠的卡片只会在它所在格子的 3×3 邻域里。
+ */
+function createOccupancy(nodes, gap, hero) {
+  let widest = 0
+  let tallest = 0
+  for (const node of nodes) {
+    if (node.w > widest) widest = node.w
+    if (node.h > tallest) tallest = node.h
   }
-  for (let i = 0; i < items.length; i += 1) {
-    for (let j = i + 1; j < items.length; j += 1) {
-      const a = items[i]
-      const b = items[j]
-      if (a.fixed && b.fixed) continue
-      if (rectOverlap(a, b, gap)) return true
+  const cell = Math.max(1, widest + gap, tallest + gap)
+  const buckets = new Map()
+  let rightmost = hero.x + hero.w / 2
+  function insert(node) {
+    const key = gridKey(Math.floor(node.x / cell), Math.floor(node.y / cell))
+    let bucket = buckets.get(key)
+    if (!bucket) {
+      bucket = []
+      buckets.set(key, bucket)
     }
+    bucket.push(node)
+    const right = node.x + node.w / 2
+    if (right > rightmost) rightmost = right
   }
-  return false
+  function clear(candidate, clearance) {
+    const heroX = (candidate.w + hero.w) / 2 + clearance - Math.abs(candidate.x - hero.x)
+    if (heroX > 0) {
+      const heroY = (candidate.h + hero.h) / 2 + clearance - Math.abs(candidate.y - hero.y)
+      if (heroY > 0) return false
+    }
+    const cx = Math.floor(candidate.x / cell)
+    const cy = Math.floor(candidate.y / cell)
+    for (let dx = -1; dx <= 1; dx += 1) {
+      for (let dy = -1; dy <= 1; dy += 1) {
+        const bucket = buckets.get(gridKey(cx + dx, cy + dy))
+        if (!bucket) continue
+        for (const other of bucket) {
+          if ((candidate.w + other.w) / 2 + clearance - Math.abs(candidate.x - other.x) <= 0) continue
+          if ((candidate.h + other.h) / 2 + clearance - Math.abs(candidate.y - other.y) <= 0) continue
+          return false
+        }
+      }
+    }
+    return true
+  }
+  function beyondRight(node, clearance) {
+    // 环搜索理论上不会落空；真落空时放到所有已占位卡右侧，绝不留重叠。
+    return { x: Math.round(rightmost + clearance + node.w / 2), y: Math.round(node.y), w: node.w, h: node.h }
+  }
+  return { insert, clear, beyondRight }
 }
 
-function clearOf(node, obstacles, gap) {
-  for (const other of obstacles) {
-    if (rectOverlap(node, other, gap)) return false
-  }
-  return true
-}
-
-/** 卡在 Hero 和固定卡之间时，绕着找最近的空地；只在迭代求解失败后使用。 */
-function findSpot(node, obstacles, gap, maxRadius = 2000, step = 48) {
-  if (clearOf(node, obstacles, gap)) return { x: node.x, y: node.y }
+/** 从落点向外按环找最近的空地；每圈只用一次网格查询，不再扫描满墙障碍。 */
+function findSpotInGrid(node, occupancy, gap, step) {
   const startX = node.x
   const startY = node.y
   const offset = (textHash(node.key || '') % 12) / 12 * Math.PI * 2
-  for (let radius = step; radius <= maxRadius; radius += step) {
+  for (let radius = step; radius <= 200000; radius += step) {
     const count = radius <= 96 ? 8 : 12
     for (let index = 0; index < count; index += 1) {
       const angle = offset + (index / count) * Math.PI * 2
@@ -181,128 +219,61 @@ function findSpot(node, obstacles, gap, maxRadius = 2000, step = 48) {
         w: node.w,
         h: node.h
       }
-      if (clearOf(candidate, obstacles, gap)) return candidate
+      if (occupancy.clear(candidate, gap)) return candidate
     }
   }
   return null
 }
 
-function firstBlockedAuto(items, hero, gap) {
-  for (const node of items) {
-    if (!node.fixed && rectOverlap(node, hero, gap)) return node
-  }
-  for (let i = 0; i < items.length; i += 1) {
-    for (let j = i + 1; j < items.length; j += 1) {
-      const a = items[i]
-      const b = items[j]
-      if (a.fixed && b.fixed) continue
-      if (rectOverlap(a, b, gap)) return a.fixed ? b : b.fixed ? a : b
-    }
-  }
-  return null
+function ringStepFor(count) {
+  // 小墙面允许更细的环，排得更紧；大墙面用粗环把候选点数量压下来。结果只由输入决定。
+  return count <= 120 ? 24 : 64
 }
 
-function rescue(items, hero, gap) {
-  const all = items
-  for (let guard = 0; guard < all.length * 3; guard += 1) {
-    const blocked = firstBlockedAuto(all, hero, gap)
-    if (!blocked) return true
-    const obstacles = [hero, ...all.filter((node) => node !== blocked).map((node) => ({ x: node.x, y: node.y, w: node.w, h: node.h }))]
-    const spot = findSpot(blocked, obstacles, gap)
-    if (!spot) return false
-    blocked.x = spot.x
-    blocked.y = spot.y
+/**
+ * 确定性顺序落位：固定卡先按原语义落位；其余卡按列表顺序占自己的种子点，
+ * 种子被占（或取整后相碰）时才在网格里向外找最近的空地。
+ * 每张卡一旦落位就不再移动，因此没有全局松弛的 O(n²) 每轮扫描和来回振荡。
+ */
+function placeNodes(nodes, hero, gap) {
+  const occupancy = createOccupancy(nodes, gap, hero)
+  const fixed = []
+  for (const node of nodes) {
+    if (!node.fixed) continue
+    const settled = nudgeOutOf(node, [hero, ...fixed], gap)
+    node.x = Math.round(settled.x)
+    node.y = Math.round(settled.y)
+    fixed.push({ x: node.x, y: node.y, w: node.w, h: node.h })
+    occupancy.insert(node)
   }
-  return !stillOverlapping(all, hero, gap)
-}
-
-function relaxRounded(items, hero, gap, passes = 96) {
-  for (let pass = 0; pass < passes; pass += 1) {
-    let moved = false
-    for (const node of items) {
-      if (node.fixed) continue
-      const ox = overlapX(node, hero, gap)
-      const oy = overlapY(node, hero, gap)
-      if (ox > 0 && oy > 0) {
-        moved = true
-        if (ox < oy) node.x += (Math.sign(node.x) || 1) * Math.ceil(ox)
-        else node.y += (Math.sign(node.y) || 1) * Math.ceil(oy)
-      }
+  const step = ringStepFor(nodes.length)
+  for (const node of nodes) {
+    if (node.fixed) continue
+    const seed = {
+      x: Math.round(node.x),
+      y: Math.round(node.y),
+      w: node.w,
+      h: node.h
     }
-    for (let i = 0; i < items.length; i += 1) {
-      const a = items[i]
-      for (let j = i + 1; j < items.length; j += 1) {
-        const b = items[j]
-        if (a.fixed && b.fixed) continue
-        const ox = overlapX(a, b, gap)
-        const oy = overlapY(a, b, gap)
-        if (ox <= 0 || oy <= 0) continue
-        moved = true
-        const mover = a.fixed ? b : b.fixed ? a : b
-        const other = mover === a ? b : a
-        if (ox < oy) mover.x += (Math.sign(mover.x - other.x) || 1) * Math.ceil(ox)
-        else mover.y += (Math.sign(mover.y - other.y) || 1) * Math.ceil(oy)
-      }
-    }
-    if (!moved) break
+    const spot = occupancy.clear(seed, gap)
+      ? seed
+      : (findSpotInGrid({ x: seed.x, y: seed.y, w: seed.w, h: seed.h, key: node.key }, occupancy, gap, step)
+        || occupancy.beyondRight(seed, gap))
+    node.x = spot.x
+    node.y = spot.y
+    occupancy.insert(node)
   }
-  return !stillOverlapping(items, hero, gap)
-}
-
-function separate(nodes, gap, passes) {
-  const hero = nodes.hero
-  const list = nodes.items
-  for (let pass = 0; pass < passes; pass += 1) {
-    let moved = false
-    for (const node of list) {
-      if (node.fixed) continue
-      const ox = overlapX(node, hero, gap)
-      const oy = overlapY(node, hero, gap)
-      if (ox > 0 && oy > 0) {
-        moved = true
-        if (ox < oy) node.x += (Math.sign(node.x) || 1) * ox
-        else node.y += (Math.sign(node.y) || 1) * oy
-      }
-    }
-    for (let i = 0; i < list.length; i += 1) {
-      const a = list[i]
-      for (let j = i + 1; j < list.length; j += 1) {
-        const b = list[j]
-        if (a.fixed && b.fixed) continue
-        const ox = overlapX(a, b, gap)
-        const oy = overlapY(a, b, gap)
-        if (ox <= 0 || oy <= 0) continue
-        moved = true
-        const horizontal = ox < oy
-        const span = horizontal ? ox : oy
-        const direction = horizontal
-          ? (Math.sign(a.x - b.x) || 1)
-          : (Math.sign(a.y - b.y) || 1)
-        const shareA = a.fixed ? 0 : b.fixed ? 1 : 0.5
-        const shareB = b.fixed ? 0 : a.fixed ? 1 : 0.5
-        if (horizontal) {
-          a.x += direction * span * shareA
-          b.x -= direction * span * shareB
-        } else {
-          a.y += direction * span * shareA
-          b.y -= direction * span * shareB
-        }
-      }
-    }
-    if (!moved) return true
-  }
-  return !stillOverlapping(list, hero, gap)
 }
 
 /**
  * 计算整面墙的位置。
  *
- * @param {Array} entries 全部可上墙的卡片，顺序决定螺旋撒点顺序
+ * @param {Array} entries 全部可上墙的卡片，顺序决定落位优先级
  * @param {object} options
  * @param {object} options.manual   手动位置 { [key]: { x, y } }
  * @param {object} options.pins     图钉 { [key]: true }
  * @param {object|null} options.previous 上一次布局结果，用来保持稳定
- * @returns {{ positions: object, hero: object }}
+ * @returns {{ positions: object, hero: object, converged: boolean }}
  */
 export function buildLayout(entries, options = {}) {
   const list = Array.isArray(entries) ? entries.filter((entry) => entry?.item?.id != null) : []
@@ -340,51 +311,21 @@ export function buildLayout(entries, options = {}) {
     })
   })
 
-  // 固定卡先落位：图钉和拖过的卡片只避 Hero 与更早的固定卡，之后不再移动。
-  const accepted = []
-  for (const node of nodes) {
-    if (!node.fixed) continue
-    const settled = nudgeOutOf(node, [hero, ...accepted], gap)
-    node.x = settled.x
-    node.y = settled.y
-    accepted.push(node)
-  }
+  placeNodes(nodes, hero, gap)
 
-  const passes = Number.isFinite(Number(options.maxPasses))
-    ? Math.max(1, Number(options.maxPasses))
-    : nodes.length > 120 ? 240 : 400
-  let converged = separate({ items: nodes, hero }, gap, passes)
-  if (!converged) {
-    // 极端密集时再补一轮，只推自动卡，保证不会把重叠交给用户。
-    converged = separate({ items: nodes, hero }, gap, Math.max(80, Math.round(passes / 2)))
-  }
-  if (!converged) converged = rescue(nodes, hero, gap)
-
-  const settled = nodes.map((node) => ({
-    key: node.key,
-    x: Math.round(node.x),
-    y: Math.round(node.y),
-    w: node.w,
-    h: node.h,
-    fixed: node.fixed
-  }))
-  // 取整可能把刚刚等于 gap 的边又挤回 0.5px，做一轮只走整数的最小修正。
-  const roundedClear = relaxRounded(settled, hero, gap)
   const positions = {}
-  const origins = new Map(nodes.map((node) => [node.key, node]))
-  for (const node of settled) {
-    const origin = origins.get(node.key)
+  for (const node of nodes) {
     positions[node.key] = {
       x: node.x,
       y: node.y,
       w: node.w,
       h: node.h,
-      tilt: origin.tilt
+      tilt: node.tilt
     }
   }
   return {
     positions,
     hero: { x: 0, y: 0, w: hero.w, h: hero.h },
-    converged: roundedClear
+    converged: true
   }
 }

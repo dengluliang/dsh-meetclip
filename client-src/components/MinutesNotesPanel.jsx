@@ -237,6 +237,7 @@ export function MinutesNotesPanel({
     const baseVersion = versionRef.current
     const run = (async () => {
       let savedOk = false
+      let retryable = true
       try {
         const result = await saveNotes(value, baseVersion)
         const nextVersion = result?.version ?? result?.notes_version ?? baseVersion + 1
@@ -262,6 +263,7 @@ export function MinutesNotesPanel({
         if (failure?.status === 409) {
           setStatus('conflict')
           setConflict(true)
+          retryable = false
         } else {
           setStatus('error')
           setError(failure?.message || String(failure))
@@ -269,7 +271,10 @@ export function MinutesNotesPanel({
         if (textRef.current !== value) persistDraft(textRef.current)
       } finally {
         savingRef.current = false
-        if (savedOk && pendingSaveRef.current && dirtyRef.current) {
+        // A transient failure must not drop the trailing edit that arrived
+        // while the request was in flight. A 409 is a conflict for the user to
+        // resolve, so it never auto-retries.
+        if (retryable && pendingSaveRef.current && dirtyRef.current) {
           pendingSaveRef.current = false
           if (timerRef.current) clearTimeout(timerRef.current)
           timerRef.current = setTimeout(() => { timerRef.current = null; save(true) }, 0)

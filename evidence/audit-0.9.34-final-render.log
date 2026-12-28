@@ -1,0 +1,6 @@
+main: 1948 bytes html
+sidebar.panellist: 388 bytes html
+settings.section: 43 bytes html
+shell.overlay: 58 bytes html
+settings (lazy chunk): 4215 bytes html
+render smoke OK

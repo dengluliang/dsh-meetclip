@@ -1,0 +1,29 @@
+popover trace: {"unmounted":true,"states":["open","closed",null],"anims":["mcuiFadeIn","mcuiFadeOut",null],"firstClosed":{"label":"mut","t":14,"present":true,"state":"closed","anim":"mcuiFadeOut","dur":"0.14s"},"firstGone":{"label":"mut","t":190,"present":false,"state":null,"anim":null,"dur":null},"closedAt":14,"goneAt":190,"exitMs":176}
+  ok  popover: unmounts after close
+  ok  popover: closed state plays mcuiFadeOut
+  ok  popover: stays mounted for exit window then unmounts (176ms)
+  ok  popover: focus remains/returns to trigger (active=open-popover)
+dialog trace: {"unmounted":true,"states":["closed",null],"anims":["mcuiDialogOut",null],"firstClosed":{"label":"mut","t":2,"present":true,"state":"closed","anim":"mcuiDialogOut","dur":"0.16s"},"firstGone":{"label":"mut","t":163,"present":false,"state":null,"anim":null,"dur":null},"closedAt":2,"goneAt":163,"exitMs":161}
+  ok  dialog: unmounts after close
+  ok  dialog: closed state plays mcuiDialogOut
+  ok  dialog: exit window before unmount (161ms)
+  ok  dialog: focus restores to opener after unmount
+menu trace: {"unmounted":true,"states":["closed",null],"anims":["mcuiMenuOut",null],"firstClosed":{"label":"mut","t":3,"present":true,"state":"closed","anim":"mcuiMenuOut","dur":"0.12s"},"firstGone":{"label":"mut","t":146,"present":false,"state":null,"anim":null,"dur":null},"closedAt":3,"goneAt":146,"exitMs":143}
+  ok  menu: unmounts after close
+  ok  menu: closed state plays mcuiMenuOut
+  ok  menu: exit window before unmount (143ms)
+  ok  menu: focus restores to trigger after close
+submenu-root-Escape trace: {"unmounted":true,"states":["open","closed",null],"anims":["mcuiMenuIn","mcuiMenuOut",null],"firstClosed":{"label":"mut","t":8,"present":true,"state":"closed","anim":"mcuiMenuOut","dur":"0.12s"},"firstGone":{"label":"mut","t":144,"present":false,"state":null,"anim":null,"dur":null},"closedAt":8,"goneAt":144,"exitMs":136}
+  ok  submenu: Escape closes root, both menus unmount (no stuck submenu)
+  ok  submenu: focus returns to menu trigger after close
+submenu-keyboard-close trace: {"unmounted":true,"states":["open","closed",null],"anims":["mcuiMenuIn","mcuiMenuOut",null],"firstClosed":{"label":"mut","t":7,"present":true,"state":"closed","anim":"mcuiMenuOut","dur":"0.12s"},"firstGone":{"label":"mut","t":157,"present":false,"state":null,"anim":null,"dur":null},"closedAt":7,"goneAt":157,"exitMs":150}
+  ok  submenu keyboard: ArrowLeft unmounts only the submenu
+  ok  submenu keyboard: closed state plays mcuiMenuOut
+  ok  submenu keyboard: root menu stays open
+  ok  submenu keyboard: focus returns to submenu trigger
+  ok  root menu: Escape after submenu close still works
+  ok  submenu: item selection opens search dialog with focus
+  ok  submenu: menus unmount after action (leftover=0)
+  ok  no browser runtime errors
+
+PASS: 22/22 regression timing checks

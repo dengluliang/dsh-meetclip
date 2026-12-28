@@ -1,0 +1,217 @@
+DEBUG-MENU []
+PASS: close timing and exit animation checks
+{
+  "results": [
+    {
+      "label": "journey preview · Help 对话框",
+      "before": {
+        "state": "open",
+        "animationName": "mcuiDialogIn",
+        "duration": "0.22s",
+        "animations": 1
+      },
+      "after": [
+        {
+          "t": 0,
+          "count": 1
+        },
+        {
+          "t": 40,
+          "count": 1
+        },
+        {
+          "t": 120,
+          "count": 1
+        },
+        {
+          "t": 220,
+          "count": 0
+        },
+        {
+          "t": 400,
+          "count": 0
+        },
+        {
+          "t": 800,
+          "count": 0
+        }
+      ]
+    },
+    {
+      "label": "journey preview · 全局搜索",
+      "before": {
+        "state": "open",
+        "animationName": "mcuiDialogIn",
+        "duration": "0.22s",
+        "animations": 1
+      },
+      "after": [
+        {
+          "t": 0,
+          "count": 1
+        },
+        {
+          "t": 40,
+          "count": 1
+        },
+        {
+          "t": 120,
+          "count": 1
+        },
+        {
+          "t": 220,
+          "count": 0
+        },
+        {
+          "t": 400,
+          "count": 0
+        },
+        {
+          "t": 800,
+          "count": 0
+        }
+      ]
+    },
+    {
+      "label": "journey preview · 记录删除确认框",
+      "before": {
+        "state": "open",
+        "animationName": "mcuiDialogIn",
+        "duration": "0.22s",
+        "animations": 1
+      },
+      "after": [
+        {
+          "t": 0,
+          "count": 1
+        },
+        {
+          "t": 40,
+          "count": 1
+        },
+        {
+          "t": 120,
+          "count": 1
+        },
+        {
+          "t": 220,
+          "count": 0
+        },
+        {
+          "t": 400,
+          "count": 0
+        },
+        {
+          "t": 800,
+          "count": 0
+        }
+      ]
+    },
+    {
+      "label": "journey preview · 首页加号菜单",
+      "before": {
+        "state": "open",
+        "animationName": "mcuiMenuIn",
+        "duration": "0.15s",
+        "animations": 1
+      },
+      "after": [
+        {
+          "t": 0,
+          "count": 1
+        },
+        {
+          "t": 40,
+          "count": 1
+        },
+        {
+          "t": 120,
+          "count": 1
+        },
+        {
+          "t": 220,
+          "count": 0
+        },
+        {
+          "t": 400,
+          "count": 0
+        },
+        {
+          "t": 800,
+          "count": 0
+        }
+      ]
+    },
+    {
+      "label": "journey preview · 内联采集面板",
+      "before": {
+        "state": "open",
+        "animationName": "mc-pop-in",
+        "duration": "0.18s",
+        "animations": 1
+      },
+      "after": [
+        {
+          "t": 0,
+          "count": 1
+        },
+        {
+          "t": 40,
+          "count": 1
+        },
+        {
+          "t": 120,
+          "count": 1
+        },
+        {
+          "t": 220,
+          "count": 0
+        },
+        {
+          "t": 400,
+          "count": 0
+        },
+        {
+          "t": 800,
+          "count": 0
+        }
+      ]
+    },
+    {
+      "label": "layer fixture · 常驻 Dialog（对照）",
+      "before": {
+        "state": "open",
+        "animationName": "mcuiDialogIn",
+        "duration": "0.22s",
+        "animations": 1
+      },
+      "after": [
+        {
+          "t": 0,
+          "count": 1
+        },
+        {
+          "t": 40,
+          "count": 1
+        },
+        {
+          "t": 120,
+          "count": 1
+        },
+        {
+          "t": 220,
+          "count": 0
+        },
+        {
+          "t": 400,
+          "count": 0
+        },
+        {
+          "t": 800,
+          "count": 0
+        }
+      ]
+    }
+  ],
+  "failures": []
+}

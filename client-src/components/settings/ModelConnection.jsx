@@ -8,6 +8,13 @@ import {
 
 const BASE_PLACEHOLDER = 'https://your-gateway.example/v1'
 
+let formSerial = 0
+function useFormId() {
+  const ref = React.useRef(0)
+  if (!ref.current) ref.current = ++formSerial
+  return ref.current
+}
+
 function cleanBase(value) {
   return String(value || '').trim().replace(/\/+$/, '')
 }
@@ -31,6 +38,10 @@ export function ModelConnection({
   saveLabel = '保存并测试',
   onSaved
 }) {
+  const formId = useFormId()
+  const errorId = `mc-model-error-${formId}`
+  const asrProbeId = `mc-model-asr-probe-${formId}`
+  const textProbeId = `mc-model-text-probe-${formId}`
   const [baseUrl, setBaseUrl] = React.useState(cleanBase(initialBaseUrl))
   const [apiKey, setApiKey] = React.useState(initialApiKey)
   const [catalog, setCatalog] = React.useState(null)
@@ -43,6 +54,7 @@ export function ModelConnection({
   const [notice, setNotice] = React.useState('')
   const [asrProbe, setAsrProbe] = React.useState(null)
   const [textProbe, setTextProbe] = React.useState(null)
+  const [fieldErrors, setFieldErrors] = React.useState({})
 
   const asrModels = catalog?.asr || []
   const textModels = showHidden ? (catalog?.text || []) : withoutHidden(catalog?.text || [], hidden)
@@ -50,13 +62,21 @@ export function ModelConnection({
   const textOptions = modelOptions(textModels, textModel)
   const canConnect = Boolean(cleanBase(baseUrl)) && (Boolean(apiKey.trim()) || hasSavedKey)
 
+  // 修改任一字段后，上一轮字段级校验和“请先选择模型”提示立即失效。
+  React.useEffect(() => {
+    setFieldErrors({})
+    setAsrProbe((probe) => (probe?.field === 'asr' ? null : probe))
+    setTextProbe((probe) => (probe?.field === 'text' ? null : probe))
+  }, [baseUrl, apiKey, asrModel, textModel])
+
   async function connect() {
     const base = cleanBase(baseUrl)
-    if (!base) { setError('请先填写服务地址（Base URL）'); return }
-    if (!apiKey.trim() && !hasSavedKey) { setError('请先粘贴 API Key'); return }
+    if (!base) { setError('请先填写服务地址（Base URL）'); setFieldErrors({ base: true }); return }
+    if (!apiKey.trim() && !hasSavedKey) { setError('请先粘贴 API Key'); setFieldErrors({ key: true }); return }
     setBusy('connect')
     setError('')
     setNotice('')
+    setFieldErrors({})
     try {
       // 有已保存 Key 且这次没重粘时，走后端读取已保存的 Key；否则用 Host 探针，
       // 这样首次引导/全新环境在后端启动前也能先拿到模型清单。
@@ -88,7 +108,11 @@ export function ModelConnection({
 
   async function probeAsr() {
     if (asrProbe?.busy) return
-    if (!asrModel) { setAsrProbe({ ok: false, text: '请先选择语音模型' }); return }
+    if (!asrModel) {
+      setFieldErrors((current) => ({ ...current, asr: true }))
+      setAsrProbe({ ok: false, field: 'asr', text: '请先选择语音模型' })
+      return
+    }
     setAsrProbe({ busy: true, text: '正在用 1 秒静音测试…' })
     try {
       const result = await testAsrEngine({
@@ -103,7 +127,11 @@ export function ModelConnection({
 
   async function probeText() {
     if (textProbe?.busy) return
-    if (!textModel) { setTextProbe({ ok: false, text: '请先选择文字模型' }); return }
+    if (!textModel) {
+      setFieldErrors((current) => ({ ...current, text: true }))
+      setTextProbe({ ok: false, field: 'text', text: '请先选择文字模型' })
+      return
+    }
     setTextProbe({ busy: true, text: '正在请求文字模型…' })
     try {
       const result = await testAIModel({
@@ -119,13 +147,14 @@ export function ModelConnection({
 
   async function save() {
     const base = cleanBase(baseUrl)
-    if (!base) { setError('请先填写服务地址（Base URL）'); return }
-    if (!asrModel) { setError('请先选择语音转文字模型'); return }
-    if (!textModel) { setError('请先选择文字总结模型'); return }
-    if (!apiKey.trim() && !hasSavedKey) { setError('请先粘贴 API Key'); return }
+    if (!base) { setError('请先填写服务地址（Base URL）'); setFieldErrors({ base: true }); return }
+    if (!asrModel) { setError('请先选择语音转文字模型'); setFieldErrors({ asr: true }); return }
+    if (!textModel) { setError('请先选择文字总结模型'); setFieldErrors({ text: true }); return }
+    if (!apiKey.trim() && !hasSavedKey) { setError('请先粘贴 API Key'); setFieldErrors({ key: true }); return }
     setBusy('save')
     setError('')
     setNotice('')
+    setFieldErrors({})
     try {
       await saveAsrEngine({
         mode: 'default', provider: 'mimo', base_url: base, model: asrModel,
@@ -148,12 +177,16 @@ export function ModelConnection({
     <div className={`mc-model-connection${compact ? ' is-compact' : ''}`}>
       <label className="mc-form-row">
         <span>服务地址</span>
-        <input className="mc-input" value={baseUrl} spellCheck={false} placeholder={BASE_PLACEHOLDER}
+        <input className={`mc-input${fieldErrors.base ? ' mc-invalid' : ''}`} value={baseUrl} spellCheck={false} placeholder={BASE_PLACEHOLDER}
+          aria-invalid={fieldErrors.base ? 'true' : undefined}
+          aria-describedby={fieldErrors.base ? errorId : undefined}
           onChange={(event) => { setBaseUrl(event.target.value); setError('') }} />
       </label>
       <label className="mc-form-row">
         <span>API Key</span>
-        <input className="mc-input" type="password" value={apiKey} autoComplete="off" spellCheck={false}
+        <input className={`mc-input${fieldErrors.key ? ' mc-invalid' : ''}`} type="password" value={apiKey} autoComplete="off" spellCheck={false}
+          aria-invalid={fieldErrors.key ? 'true' : undefined}
+          aria-describedby={fieldErrors.key ? errorId : undefined}
           placeholder={hasSavedKey ? '已配置；留空则不修改' : '粘贴 API Key'}
           onChange={(event) => { setApiKey(event.target.value); setError('') }} />
       </label>
@@ -169,13 +202,19 @@ export function ModelConnection({
         <>
           <label className="mc-form-row">
             <span>语音转文字</span>
-            <select className="mc-input mc-select" value={asrModel} onChange={(event) => setAsrModel(event.target.value)}>
+            <select className={`mc-input mc-select${fieldErrors.asr || asrProbe?.field === 'asr' ? ' mc-invalid' : ''}`} value={asrModel}
+              aria-invalid={fieldErrors.asr || asrProbe?.field === 'asr' ? 'true' : undefined}
+              aria-describedby={asrProbe?.field === 'asr' ? asrProbeId : (fieldErrors.asr ? errorId : undefined)}
+              onChange={(event) => { setAsrModel(event.target.value); setError('') }}>
               {asrOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
             </select>
           </label>
           <label className="mc-form-row">
             <span>文字总结</span>
-            <select className="mc-input mc-select" value={textModel} onChange={(event) => setTextModel(event.target.value)}>
+            <select className={`mc-input mc-select${fieldErrors.text || textProbe?.field === 'text' ? ' mc-invalid' : ''}`} value={textModel}
+              aria-invalid={fieldErrors.text || textProbe?.field === 'text' ? 'true' : undefined}
+              aria-describedby={textProbe?.field === 'text' ? textProbeId : (fieldErrors.text ? errorId : undefined)}
+              onChange={(event) => { setTextModel(event.target.value); setError('') }}>
               {textOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
             </select>
           </label>
@@ -199,10 +238,16 @@ export function ModelConnection({
         </>
       ) : null}
 
-      {asrProbe ? <p className="mc-form-note" data-tone={asrProbe.ok ? undefined : 'error'}>{asrProbe.text}</p> : null}
-      {textProbe ? <p className="mc-form-note" data-tone={textProbe.ok ? undefined : 'error'}>{textProbe.text}</p> : null}
+      {asrProbe ? (
+        <p className="mc-form-note" id={asrProbeId} data-tone={asrProbe.ok ? undefined : 'error'}
+          role={asrProbe.ok === false ? 'alert' : 'status'}>{asrProbe.text}</p>
+      ) : null}
+      {textProbe ? (
+        <p className="mc-form-note" id={textProbeId} data-tone={textProbe.ok ? undefined : 'error'}
+          role={textProbe.ok === false ? 'alert' : 'status'}>{textProbe.text}</p>
+      ) : null}
       {notice ? <p className="mc-form-note" role="status">{notice}</p> : null}
-      {error ? <p className="mc-error-text" role="alert">{error}</p> : null}
+      {error ? <p className="mc-error-text" role="alert" id={errorId}>{error}</p> : null}
       <p className="mc-foot-meta">
         Key 只保存在本机钥匙串。网关地址可以是公司网关、代理或你自己的 OpenAI 兼容服务。
       </p>

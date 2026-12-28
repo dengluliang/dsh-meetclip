@@ -1,0 +1,21 @@
+PASS: view motion checks (C1, F3)
+{
+  "scatter": {
+    "cameraBefore": "translate3d(696px, 463px, 0px) scale(0.92)",
+    "cameraMoved": "translate3d(696px, 703px, 0px) scale(0.92)",
+    "savedCamera": "{\"x\":696,\"y\":703,\"s\":0.92}",
+    "returned": {
+      "transform": "translate3d(696px, 703px, 0px) scale(0.92)",
+      "activeCardAnimations": 0
+    }
+  },
+  "filter": {
+    "clickedFilter": "会议5",
+    "cellsBefore": 10,
+    "ghostsDuring": 6,
+    "ghostsInert": true,
+    "cellsAfter": 4
+  },
+  "errors": [],
+  "failures": []
+}

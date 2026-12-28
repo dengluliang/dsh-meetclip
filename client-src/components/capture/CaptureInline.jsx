@@ -17,7 +17,7 @@ const PANEL_GAP = 10
 const PANEL_MIN_HEIGHT = 200
 const PANEL_MAX_HEIGHT = 660
 
-export function CaptureInline({ t, type = 'launch', url = '', file = null, files = null, onClose, onCreated, onSubmitted }) {
+export function CaptureInline({ t, active = true, type = 'launch', url = '', file = null, files = null, onClose, onCreated, onSubmitted }) {
   const exiting = React.useContext(PresenceContext)
   const [busy, setBusy] = React.useState(false)
   const [options, setOptions] = React.useState(null)
@@ -27,6 +27,7 @@ export function CaptureInline({ t, type = 'launch', url = '', file = null, files
   const panelRef = React.useRef(null)
 
   React.useEffect(() => {
+    if (!active) return undefined
     let cancelled = false
     let timer = null
     async function load() {
@@ -45,7 +46,7 @@ export function CaptureInline({ t, type = 'launch', url = '', file = null, files
     }
     load()
     return () => { cancelled = true; if (timer) clearTimeout(timer) }
-  }, [])
+  }, [active])
 
   React.useEffect(() => {
     let cancelled = false
@@ -122,18 +123,21 @@ export function CaptureInline({ t, type = 'launch', url = '', file = null, files
     }
   }, [type])
 
+  // G3：提交中/退场中必须锁住 Esc（原条件保持不动）；隐藏视图再叠加 active，
+  // 避免已挂载但不可见的采集面板抢走可见视图（如记录页查找条）的 Esc。
+  const escapeGuard = { enabled: !exiting && !busy, order: 40 }
   useShortcut((event) => {
     if (event.key !== 'Escape' || exiting || busy) return false
     event.stopPropagation()
     onClose()
     return true
-  }, { enabled: !exiting && !busy, order: 40 })
+  }, { ...escapeGuard, enabled: active && escapeGuard.enabled })
 
   const [title, subtitle] = TITLES[type] || TITLES.launch
 
   return (
     <section ref={panelRef} className="mc-capture-inline mc-omnibox-pop" role="dialog" aria-label={title}
-      data-state={exiting ? 'closed' : 'open'} aria-hidden={exiting ? 'true' : undefined}
+      data-state={exiting ? 'closed' : 'open'} data-busy={busy ? 'true' : 'false'} aria-hidden={exiting ? 'true' : undefined}
       style={panelMaxHeight ? { maxHeight: `${panelMaxHeight}px` } : undefined}
       onKeyDown={(event) => {
         if (event.key !== 'Enter' || event.shiftKey) return

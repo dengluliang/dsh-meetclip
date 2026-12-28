@@ -7,24 +7,34 @@ import React from 'react'
 export const PresenceContext = React.createContext(false)
 
 export function Presence({ open, children, duration = 170 }) {
-  const [present, setPresent] = React.useState(Boolean(open))
+  // `exited` is only flipped after a close has finished its exit window.
+  // Opening never waits for an effect/state update: the children mount in the
+  // same render and the flag is reset in that render for the next close.
+  const [exited, setExited] = React.useState(!open)
   const lastChildRef = React.useRef(children)
 
   if (open && children != null) lastChildRef.current = children
+  // Reset the close flag during the opening render (React restarts this
+  // component's render before committing), so open never schedules a
+  // post-paint effect update just to keep the component alive later.
+  if (open && exited) setExited(false)
 
   React.useEffect(() => {
-    if (open) {
-      setPresent(true)
-      return undefined
-    }
-    if (!present) return undefined
-    const timer = setTimeout(() => setPresent(false), duration)
+    if (open || exited) return undefined
+    const timer = setTimeout(() => setExited(true), duration)
     return () => clearTimeout(timer)
-  }, [open, present, duration])
+  }, [open, exited, duration])
 
-  if (!present) return null
+  if (open) {
+    return (
+      <PresenceContext.Provider value={false}>
+        {children}
+      </PresenceContext.Provider>
+    )
+  }
+  if (exited) return null
   return (
-    <PresenceContext.Provider value={!open}>
+    <PresenceContext.Provider value={true}>
       {lastChildRef.current}
     </PresenceContext.Provider>
   )

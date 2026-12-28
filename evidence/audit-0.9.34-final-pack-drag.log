@@ -1,0 +1,11 @@
+PASS: pack dialog pointer-drag Escape checks
+{
+  "before": "note-n1,session-s1,doc-d1,batch-b1",
+  "after": "note-n1,session-s1,doc-d1,batch-b1",
+  "dragging": 1,
+  "dialogOpen": 1,
+  "draggingAfter": 0,
+  "closedAfterSecondEsc": true,
+  "errors": [],
+  "failures": []
+}

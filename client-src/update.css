@@ -127,7 +127,7 @@
 
 .mc-update-bar span.is-indeterminate {
   width: 35%;
-  animation: mc-update-sweep 1.15s ease-in-out infinite;
+  animation: mc-update-sweep var(--mc-dur-loop) var(--mc-ease-in-out) infinite;
 }
 
 @keyframes mc-update-sweep {

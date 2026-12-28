@@ -24,6 +24,10 @@ export function SettingsModels({ t }) {
   const [textProbe, setTextProbe] = React.useState(null)
   const [asrLanguage, setAsrLanguage] = React.useState('')
   const [languages, setLanguages] = React.useState([])
+  const [asrInvalid, setAsrInvalid] = React.useState({})
+  const [aiInvalid, setAiInvalid] = React.useState({})
+  const [languageInvalid, setLanguageInvalid] = React.useState(false)
+  const [savingLanguage, setSavingLanguage] = React.useState(false)
 
   const load = React.useCallback(async () => {
     const [nextAsr, nextAi, prefs, options] = await Promise.all([
@@ -50,10 +54,17 @@ export function SettingsModels({ t }) {
     load().catch((failure) => setError(failure?.message || String(failure)))
   }, [load])
 
+  // 自定义输入一旦被修改，上一轮针对该表单的字段级校验立即失效（错误文本由 onChange 清空）。
+  React.useEffect(() => { setAsrInvalid({}) }, [asrCustom])
+  React.useEffect(() => { setAiInvalid({}) }, [aiCustom])
+
   async function run(label, operation) {
     setBusy(label)
     setError('')
     setNotice('')
+    setAsrInvalid({})
+    setAiInvalid({})
+    setLanguageInvalid(false)
     try {
       return await operation()
     } catch (failure) {
@@ -65,40 +76,50 @@ export function SettingsModels({ t }) {
   }
 
   async function changeAsrLanguage(value) {
+    if (savingLanguage) return
     setAsrLanguage(value)
     setError('')
     setNotice('')
+    setLanguageInvalid(false)
+    setSavingLanguage(true)
     try {
       const next = await saveAppSettings({ asr_language: value })
       setAsrLanguage(next?.asr_language || value)
       setNotice('默认转写语种已保存，新任务立即生效')
     } catch (failure) {
       setError(failure?.message || String(failure))
+      setLanguageInvalid(true)
       await load().catch(() => {})
+    } finally {
+      setSavingLanguage(false)
     }
   }
 
   async function probeAsrModel() {
-    if (asrProbe?.state === 'busy') return
+    if (busy || asrProbe?.state === 'busy') return
     const model = String(asr?.model || asr?.default_model || '').trim()
     const base = String(asr?.base_url || asr?.default_base_url || '').trim()
     if (!model) { setAsrProbe({ ok: false, text: '还没有保存语音模型，请先在上方连接并保存' }); return }
     if (!base) { setAsrProbe({ ok: false, text: '还没有保存服务地址，请先在上方连接并保存' }); return }
+    setBusy('asr-probe')
     setAsrProbe({ state: 'busy', text: '正在用 1 秒静音测试…' })
     try {
       const result = await testAsrEngine({ provider: 'mimo', base_url: base, model })
       setAsrProbe({ ok: true, text: `模型可用：${result?.model || model}` })
     } catch (failure) {
       setAsrProbe({ ok: false, text: `测试未通过：${failure?.message || '连接失败'}` })
+    } finally {
+      setBusy('')
     }
   }
 
   async function probeTextModel() {
-    if (textProbe?.state === 'busy') return
+    if (busy || textProbe?.state === 'busy') return
     const model = String(ai?.model || '').trim()
     const base = String(ai?.base_url || '').trim()
     if (!model) { setTextProbe({ ok: false, text: '还没有保存文字模型，请先在上方连接并保存' }); return }
     if (!base) { setTextProbe({ ok: false, text: '还没有保存服务地址，请先在上方连接并保存' }); return }
+    setBusy('text-probe')
     setTextProbe({ state: 'busy', text: '正在请求模型…' })
     try {
       const result = await testAIModel({ provider: ai?.provider === 'custom' ? 'custom' : 'mimo', base_url: base, model })
@@ -106,14 +127,24 @@ export function SettingsModels({ t }) {
       else setTextProbe({ ok: false, text: `测试未通过：${result?.message || 'Key 或模型不可用'}` })
     } catch (failure) {
       setTextProbe({ ok: false, text: `测试未通过：${failure?.message || '连接失败'}` })
+    } finally {
+      setBusy('')
     }
   }
 
   async function saveAsrCustom() {
     const base = asrCustom.base_url.trim()
     const model = asrCustom.model.trim()
-    if (!base || !model) { setError('Base URL 与模型 ID 都不能为空'); return }
-    if (!asrCustom.api_key.trim() && !asr?.custom?.has_key) { setError('请填写自定义 API Key'); return }
+    if (!base || !model) {
+      setError('Base URL 与模型 ID 都不能为空')
+      setAsrInvalid({ base: true, model: true })
+      return
+    }
+    if (!asrCustom.api_key.trim() && !asr?.custom?.has_key) {
+      setError('请填写自定义 API Key')
+      setAsrInvalid({ key: true })
+      return
+    }
     await run('asr-custom', async () => {
       await saveAsrEngine({ mode: 'custom', base_url: base, model, api_key: asrCustom.api_key.trim() || undefined })
       setAsrCustom((value) => ({ ...value, api_key: '' }))
@@ -140,8 +171,16 @@ export function SettingsModels({ t }) {
   async function saveAiCustom() {
     const base = aiCustom.base_url.trim()
     const model = aiCustom.model.trim()
-    if (!base || !model) { setError('Base URL 与模型 ID 都不能为空'); return }
-    if (!aiCustom.api_key.trim() && !ai?.own_key) { setError('请填写自定义 API Key'); return }
+    if (!base || !model) {
+      setError('Base URL 与模型 ID 都不能为空')
+      setAiInvalid({ base: true, model: true })
+      return
+    }
+    if (!aiCustom.api_key.trim() && !ai?.own_key) {
+      setError('请填写自定义 API Key')
+      setAiInvalid({ key: true })
+      return
+    }
     await run('ai-custom', async () => {
       if (aiCustom.api_key.trim()) await saveAIKey(aiCustom.api_key.trim())
       await saveAIConfig({ provider: 'custom', base_url: base, model })
@@ -198,7 +237,9 @@ export function SettingsModels({ t }) {
           </div>
           <label className="mc-form-row">
             <span>默认语种</span>
-            <select className="mc-input mc-select" value={asrLanguage} disabled={!languages.length || Boolean(busy)}
+            <select className={`mc-input mc-select${languageInvalid ? ' mc-invalid' : ''}`} value={asrLanguage} disabled={!languages.length || Boolean(busy) || savingLanguage}
+              aria-invalid={languageInvalid ? 'true' : undefined}
+              aria-describedby={languageInvalid ? 'mc-models-error' : undefined}
               onChange={(event) => changeAsrLanguage(event.target.value)}>
               {languages.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
@@ -214,25 +255,31 @@ export function SettingsModels({ t }) {
           {asrProbe && asrProbe.state !== 'busy' ? (
             <p className="mc-form-note" data-tone={asrProbe.ok ? undefined : 'error'} role="status">{asrProbe.text}</p>
           ) : null}
-          {asrProbe?.state === 'busy' ? <p className="mc-form-note">{asrProbe.text}</p> : null}
+          {asrProbe?.state === 'busy' ? <p className="mc-form-note" role="status">{asrProbe.text}</p> : null}
           <details className="mc-settings-details" open={asrCustomOn}>
             <summary>自定义 API（高级）</summary>
             <div className="mc-form">
               <label className="mc-form-row">
                 <span>Base URL</span>
-                <input className="mc-input" value={asrCustom.base_url} spellCheck={false}
+                <input className={`mc-input${asrInvalid.base ? ' mc-invalid' : ''}`} value={asrCustom.base_url} spellCheck={false}
+                  aria-invalid={asrInvalid.base ? 'true' : undefined}
+                  aria-describedby={asrInvalid.base ? 'mc-models-error' : undefined}
                   placeholder={BASE_PLACEHOLDER}
                   onChange={(event) => { setError(''); setAsrCustom((value) => ({ ...value, base_url: event.target.value })) }} />
               </label>
               <label className="mc-form-row">
                 <span>模型 ID</span>
-                <input className="mc-input" value={asrCustom.model} spellCheck={false}
+                <input className={`mc-input${asrInvalid.model ? ' mc-invalid' : ''}`} value={asrCustom.model} spellCheck={false}
+                  aria-invalid={asrInvalid.model ? 'true' : undefined}
+                  aria-describedby={asrInvalid.model ? 'mc-models-error' : undefined}
                   placeholder={MODEL_PLACEHOLDER}
                   onChange={(event) => { setError(''); setAsrCustom((value) => ({ ...value, model: event.target.value })) }} />
               </label>
               <label className="mc-form-row">
                 <span>API Key</span>
-                <input className="mc-input" type="password" value={asrCustom.api_key} autoComplete="off"
+                <input className={`mc-input${asrInvalid.key ? ' mc-invalid' : ''}`} type="password" value={asrCustom.api_key} autoComplete="off"
+                  aria-invalid={asrInvalid.key ? 'true' : undefined}
+                  aria-describedby={asrInvalid.key ? 'mc-models-error' : undefined}
                   placeholder={mask(asr?.custom?.has_key, '粘贴自定义 API Key')}
                   onChange={(event) => { setError(''); setAsrCustom((value) => ({ ...value, api_key: event.target.value })) }} />
               </label>
@@ -266,25 +313,31 @@ export function SettingsModels({ t }) {
           {textProbe && textProbe.state !== 'busy' ? (
             <p className="mc-form-note" data-tone={textProbe.ok ? undefined : 'error'} role="status">{textProbe.text}</p>
           ) : null}
-          {textProbe?.state === 'busy' ? <p className="mc-form-note">{textProbe.text}</p> : null}
+          {textProbe?.state === 'busy' ? <p className="mc-form-note" role="status">{textProbe.text}</p> : null}
           <details className="mc-settings-details" open={aiCustomOn}>
             <summary>自定义 API（高级）</summary>
             <div className="mc-form">
               <label className="mc-form-row">
                 <span>Base URL</span>
-                <input className="mc-input" value={aiCustom.base_url} spellCheck={false}
+                <input className={`mc-input${aiInvalid.base ? ' mc-invalid' : ''}`} value={aiCustom.base_url} spellCheck={false}
+                  aria-invalid={aiInvalid.base ? 'true' : undefined}
+                  aria-describedby={aiInvalid.base ? 'mc-models-error' : undefined}
                   placeholder={BASE_PLACEHOLDER}
                   onChange={(event) => { setError(''); setAiCustom((value) => ({ ...value, base_url: event.target.value })) }} />
               </label>
               <label className="mc-form-row">
                 <span>模型 ID</span>
-                <input className="mc-input" value={aiCustom.model} spellCheck={false}
+                <input className={`mc-input${aiInvalid.model ? ' mc-invalid' : ''}`} value={aiCustom.model} spellCheck={false}
+                  aria-invalid={aiInvalid.model ? 'true' : undefined}
+                  aria-describedby={aiInvalid.model ? 'mc-models-error' : undefined}
                   placeholder={TEXT_MODEL_PLACEHOLDER}
                   onChange={(event) => { setError(''); setAiCustom((value) => ({ ...value, model: event.target.value })) }} />
               </label>
               <label className="mc-form-row">
                 <span>API Key</span>
-                <input className="mc-input" type="password" value={aiCustom.api_key} autoComplete="off"
+                <input className={`mc-input${aiInvalid.key ? ' mc-invalid' : ''}`} type="password" value={aiCustom.api_key} autoComplete="off"
+                  aria-invalid={aiInvalid.key ? 'true' : undefined}
+                  aria-describedby={aiInvalid.key ? 'mc-models-error' : undefined}
                   placeholder={mask(ai?.own_key, '粘贴自定义 API Key')}
                   onChange={(event) => { setError(''); setAiCustom((value) => ({ ...value, api_key: event.target.value })) }} />
               </label>
@@ -304,7 +357,7 @@ export function SettingsModels({ t }) {
       </section>
 
       {notice ? <p className="mc-card-text" role="status">{notice}</p> : null}
-      {error ? <p className="mc-error-text" role="alert">{error}</p> : null}
+      {error ? <p className="mc-error-text" role="alert" id="mc-models-error">{error}</p> : null}
     </div>
   )
 }

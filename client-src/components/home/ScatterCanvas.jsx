@@ -8,6 +8,8 @@ import { buildLayout, entryKey, nudgeOutOf, SCATTER_GAP } from './scatter-layout
 import { hitTestPackTarget, PACK_ARM_DELAY_MS } from './pack-model.js'
 import { centerOn, fitToBounds, frameHome, nudgeIntoView, screenRectOf, screenToWorld } from './scatter-camera.js'
 import { reducedMotion, stageSize, stageRect as readStageRect, useScatterCamera } from './useScatterCamera.js'
+import { readSavedCamera, writeSavedCamera } from './scatter-camera-store.js'
+import { releaseCardLift, startCardLift } from './scatter-lift.js'
 import { useShortcut } from '../../interaction/shortcuts.js'
 import { Presence, PresenceContext } from '../../interaction/presence.jsx'
 
@@ -15,33 +17,7 @@ import { Presence, PresenceContext } from '../../interaction/presence.jsx'
 const layoutCache = { signature: '', layout: null }
 
 const LAYOUT_KEY = 'meetclip.scatter.layout.v2'
-const CAMERA_KEY = 'meetclip.scatter.cam.v1'
 const CARD_W = 272
-
-function readSavedCamera() {
-  try {
-    const value = JSON.parse(sessionStorage.getItem(CAMERA_KEY) || 'null')
-    if (!value) return null
-    const x = Number(value.x)
-    const y = Number(value.y)
-    const s = Number(value.s)
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(s)) return null
-    if (s < 0.35 || s > 2) return null
-    return { x, y, s }
-  } catch {
-    return null
-  }
-}
-
-function saveCamera(current) {
-  try {
-    sessionStorage.setItem(CAMERA_KEY, JSON.stringify({
-      x: Math.round(Number(current?.tx) || 0),
-      y: Math.round(Number(current?.ty) || 0),
-      s: Math.round((Number(current?.ts) || 1) * 1000) / 1000
-    }))
-  } catch {}
-}
 
 /** 整面墙的包围盒（卡片中心 + 宽高），给首屏取景用。 */
 function layoutBounds(layout) {
@@ -126,7 +102,8 @@ export function ScatterCanvas({
   onMergeCards,
   onBlankContextMenu,
   layoutApiRef = null,
-  skipInitialEntrance = false
+  skipInitialEntrance = false,
+  active = true
 }) {
   const stageRef = React.useRef(null)
   const worldRef = React.useRef(null)
@@ -149,6 +126,7 @@ export function ScatterCanvas({
   manualRef.current = manual
   const [drag, setDrag] = React.useState(null)
   const dragRef = React.useRef(null)
+  const liftRef = React.useRef(null)
   const armTimerRef = React.useRef(null)
   const packBusyRef = React.useRef(false)
   const panRef = React.useRef(null)
@@ -273,8 +251,12 @@ export function ScatterCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entriesSig, layout])
 
-  // 切到资料库再回来时恢复视角：卸载前把相机存进 sessionStorage。
-  React.useEffect(() => () => saveCamera(cam.current), [])
+  // 信息流⇄散落、切到资料库再回来都靠这份存档恢复视角。放进 layout 清理里
+  // 同步落盘，避免「卸载的 passive cleanup 晚于下一棵树挂载读档」的抢时序。
+  // 还没落地的 rAF 相机目标也一并保存，连续滚轮/平移后立刻切视图不会丢最后一帧。
+  React.useLayoutEffect(() => () => {
+    writeSavedCamera(camTargetRef.current || cam.current)
+  }, [])
 
   // 首页 ⌘V 通过这里取「视野中心」的世界坐标，粘贴的卡片就落在眼前。
   React.useEffect(() => {
@@ -408,15 +390,16 @@ export function ScatterCanvas({
     if (event.key !== 'Escape' || packBusyRef.current) return false
     if (armTimerRef.current) clearTimeout(armTimerRef.current)
     armTimerRef.current = null
-    resetDragVisual(dragRef.current?.key)
+    resetDragVisual(dragRef.current?.key, true)
     dragRef.current = null
     setDrag(null)
     return true
-  }, { enabled: Boolean(drag), order: 50 })
+  }, { enabled: active && Boolean(drag), order: 50 })
 
   React.useEffect(() => () => {
     if (armTimerRef.current) clearTimeout(armTimerRef.current)
     armTimerRef.current = null
+    cancelDragLift()
   }, [])
 
   function applyManual(next) {
@@ -492,6 +475,7 @@ export function ScatterCanvas({
     halt()
     // 不在这里抓指针：一旦 setPointerCapture，随后的 click 会被派发到这张卡的外壳上，
     // 卡内的「整卡点击打开」就收不到了（表现为点一下只抖不动）。等真的拖动超过阈值再抓。
+    cancelDragLift()
     const node = cardRefs.current.get(key)
     if (node?.style) node.style.transform = ''
     dragRef.current = {
@@ -505,6 +489,7 @@ export function ScatterCanvas({
       x: position.x,
       y: position.y,
       moved: false,
+      lift: false,
       targetKey: '',
       armed: false,
       mode: '',
@@ -525,6 +510,21 @@ export function ScatterCanvas({
     if (!current.moved) {
       current.moved = true
       stateChanged = true
+      // 起手 lift 只动画 rotate/scale 两个独立变换属性；位移留给下面的 inline
+      // transform，每帧直接跟手。不支持独立变换属性时退回原来的即时 lift。
+      const liftNode = cardRefs.current.get(current.key)
+      let hovered = false
+      try {
+        hovered = typeof liftNode?.matches === 'function' && liftNode.matches(':hover')
+      } catch {
+        hovered = false
+      }
+      const lift = startCardLift(liftNode, current.tilt, { reduced: reducedMotion(), hovered })
+      if (lift) {
+        cancelDragLift()
+        liftRef.current = lift
+        current.lift = true
+      }
       try {
         event.currentTarget?.setPointerCapture?.(event.pointerId)
       } catch {
@@ -535,7 +535,9 @@ export function ScatterCanvas({
     // 直接写 transform，避免每个 pointermove 都让整面墙重渲染。
     const node = cardRefs.current.get(current.key)
     if (node?.style) {
-      node.style.transform = `translate3d(${dx}px, ${dy}px, 0) rotate(${Number(current.tilt || 0) * 0.35}deg) scale(1.04)`
+      node.style.transform = current.lift
+        ? `translate3d(${dx}px, ${dy}px, 0)`
+        : `translate3d(${dx}px, ${dy}px, 0) rotate(${Number(current.tilt || 0) * 0.35}deg) scale(1.04)`
     }
     if (!packBusyRef.current) {
       const point = screenToWorld(cam.current, current.stageRect, event.clientX, event.clientY)
@@ -574,9 +576,33 @@ export function ScatterCanvas({
     }
   }
 
-  function resetDragVisual(key) {
+  function cancelDragLift() {
+    const animation = liftRef.current
+    liftRef.current = null
+    if (!animation) return
+    try {
+      animation.cancel?.()
+    } catch {
+      // 已经结束或被浏览器回收。
+    }
+  }
+
+  function resetDragVisual(key, release = false) {
+    const animation = liftRef.current
+    liftRef.current = null
     const node = key ? cardRefs.current.get(key) : null
     if (node?.style) node.style.transform = ''
+    if (animation) {
+      const released = release ? releaseCardLift(node, animation) : null
+      if (released) liftRef.current = released
+      else if (!release) {
+        try {
+          animation.cancel?.()
+        } catch {
+          // 已经结束或被浏览器回收。
+        }
+      }
+    }
   }
 
   async function finishCardDrag(event) {
@@ -591,7 +617,7 @@ export function ScatterCanvas({
     }
     const position = layout.positions[current.key]
     if (!position) {
-      resetDragVisual(current.key)
+      resetDragVisual(current.key, true)
       setDrag(null)
       return
     }
@@ -641,7 +667,7 @@ export function ScatterCanvas({
         merged = false
       } finally {
         packBusyRef.current = false
-        resetDragVisual(current.key)
+        resetDragVisual(current.key, true)
         setDrag(null)
       }
       if (!merged) {
@@ -654,7 +680,7 @@ export function ScatterCanvas({
       return
     }
 
-    resetDragVisual(current.key)
+    resetDragVisual(current.key, true)
     setDrag(null)
     const settled = nudgeOutOf(
       { x: current.x, y: current.y, w: position.w, h: position.h },
@@ -671,7 +697,7 @@ export function ScatterCanvas({
     const current = dragRef.current
     clearArmTimer()
     dragRef.current = null
-    resetDragVisual(current?.key)
+    resetDragVisual(current?.key, true)
     setDrag(null)
   }
 

@@ -5,7 +5,7 @@ import { ModelConnection } from '../settings/ModelConnection.jsx'
 
 function wait(ms) { return new Promise((resolve) => setTimeout(resolve, ms)) }
 
-export function SetupProgressCards({ revision = 0, variant = 'feed' }) {
+export function SetupProgressCards({ revision = 0, variant = 'feed', active = true }) {
   const [state, setState] = React.useState(null)
   const [busy, setBusy] = React.useState('')
   const [keyOpen, setKeyOpen] = React.useState(false)
@@ -22,12 +22,13 @@ export function SetupProgressCards({ revision = 0, variant = 'feed' }) {
     }
   }, [])
 
-  React.useEffect(() => { load() }, [load, revision])
+  React.useEffect(() => { if (active) load() }, [active, load, revision])
 
   React.useEffect(() => {
+    if (!active) return undefined
     const timer = setInterval(() => { if (document.visibilityState === 'visible') load() }, 15000)
     return () => clearInterval(timer)
-  }, [load])
+  }, [active, load])
 
   async function installCapture() {
     setBusy('capture')

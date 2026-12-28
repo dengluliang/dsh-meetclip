@@ -1,0 +1,20 @@
+PASS: view state retention checks
+{
+  "before": {
+    "mode": "信息流",
+    "chips": [],
+    "sort": "longest",
+    "scroll": 0,
+    "filter": "会议5"
+  },
+  "workspace": true,
+  "after": {
+    "home": true,
+    "mode": "信息流",
+    "filter": "会议5",
+    "sort": "longest",
+    "scroll": 0
+  },
+  "errors": [],
+  "failures": []
+}

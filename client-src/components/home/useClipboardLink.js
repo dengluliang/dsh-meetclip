@@ -37,6 +37,12 @@ export function useClipboardLink({ enabled = true, paused = false, knownUrls = [
   const [link, setLink] = React.useState(null)
   const [batch, setBatch] = React.useState(null)
   const [denied, setDenied] = React.useState(false)
+  // 视图切走时，已经在等待 readText() 的那次扫描也可能继续回来；用 ref
+  // 在 await 之后再确认一次，隐藏视图不弹建议。
+  const enabledRef = React.useRef(enabled)
+  enabledRef.current = enabled
+  const pausedRef = React.useRef(paused)
+  pausedRef.current = paused
   const lastTextRef = React.useRef('')
   const dismissedRef = React.useRef(readDismissed(DISMISS_KEY))
   const dismissedBatchRef = React.useRef(readDismissed(DISMISS_BATCH_KEY))
@@ -54,6 +60,7 @@ export function useClipboardLink({ enabled = true, paused = false, knownUrls = [
 
   const scan = React.useCallback(async () => {
     if (!enabled || paused) return
+    if (!enabledRef.current || pausedRef.current) return
     if (typeof document === 'undefined') return
     if (document.visibilityState !== 'visible') return
     if (typeof document.hasFocus === 'function' && !document.hasFocus()) return
@@ -75,6 +82,7 @@ export function useClipboardLink({ enabled = true, paused = false, knownUrls = [
     try {
       text = await api.readText()
     } catch (failure) {
+      if (!enabledRef.current || pausedRef.current) return
       // 浏览器需要用户手势/权限；记下后等下一次点击再试，别反复弹权限框。
       if (failure?.name === 'NotAllowedError' || failure?.name === 'SecurityError') {
         deniedRef.current = true
@@ -82,6 +90,9 @@ export function useClipboardLink({ enabled = true, paused = false, knownUrls = [
       }
       return
     }
+    // 读取期间视图被隐藏/弹层打开：结果作废，不能落到隐藏首页里。
+    if (!enabledRef.current || pausedRef.current) return
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
     if (deniedRef.current) {
       deniedRef.current = false
       setDenied(false)

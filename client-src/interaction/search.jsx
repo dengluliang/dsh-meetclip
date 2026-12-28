@@ -17,7 +17,8 @@ export function SearchSurface({
   open, onOpenChange, label = '搜索', placeholder = '搜索…', query, onQueryChange,
   onCompositionChange,
   scopes = [], scope = 'all', onScopeChange, groups = [], onSelect, renderItem,
-  emptyTitle = '没有匹配结果', emptyHint = '', initialFocusRef, className = '', footerNote, statusText
+  emptyTitle = '没有匹配结果', emptyHint = '', initialFocusRef, className = '', footerNote, statusText,
+  errorText = '', errorId = ''
 }) {
   const fallbackRef = React.useRef(null)
   const inputRef = initialFocusRef || fallbackRef
@@ -52,6 +53,8 @@ export function SearchSurface({
             onValueChange={onQueryChange}
             onCompositionStart={() => onCompositionChange?.(true)}
             onCompositionEnd={() => onCompositionChange?.(false)}
+            aria-invalid={errorText ? 'true' : undefined}
+            aria-describedby={errorText && errorId ? errorId : undefined}
             placeholder={placeholder}
             aria-label={label}
           />
@@ -118,6 +121,11 @@ export function SearchSurface({
           <span role="status" aria-live="polite">{statusText ?? `${count} 条结果`}</span>
           <span>{footerNote || '↑↓ 选择 · Enter 打开 · Esc 关闭'}</span>
         </div>
+        {errorText && errorId ? (
+          <span id={errorId} role="alert" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', opacity: 0 }}>
+            {errorText}
+          </span>
+        ) : null}
       </Command>
     </Dialog>
   )

@@ -70,7 +70,7 @@ export function SortableStack({
     setDragSession((value) => value + 1)
     onDragCancel?.(cancelledEvent)
     return true
-  }, { order: 30 })
+  }, { order: 30, escapeThroughLayers: true })
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })

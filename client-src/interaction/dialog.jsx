@@ -106,6 +106,16 @@ export function Dialog({
     return () => clearTimeout(timer)
   }, [isOpen, mounted, exitDuration])
 
+  // `inert` on the closing overlay removes every control inside from the tab
+  // order and pointer hit-testing. Blur explicitly as a fallback so focus can
+  // never remain inside a closing layer.
+  React.useEffect(() => {
+    if (isOpen) return
+    const root = dialogRef.current
+    const active = document.activeElement
+    if (root && active && root.contains(active)) active.blur?.()
+  }, [isOpen])
+
   const { refs, context } = useFloating({ open: isOpen, onOpenChange })
   const dismiss = useDismiss(context, { outsidePress: false, escapeKey: dismissOnEscape })
   const role = useRole(context, { role: 'dialog' })
@@ -154,6 +164,7 @@ export function Dialog({
   return createPortal(
     <FloatingOverlay
       lockScroll
+      inert={!isOpen}
       className={`mc-ui-overlay ${overlayClassName}`}
       data-state={isOpen ? 'open' : 'closed'}
       onMouseDown={(event) => {

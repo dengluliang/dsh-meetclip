@@ -29,7 +29,35 @@ const tokens = {
   '--dsw-alias-interactive-bg-active': 'rgba(0,0,0,.075)',
   '--dsw-alias-state-success-primary': '#2f9d62',
   '--dsw-alias-state-error-primary': '#d24b45',
-  '--dsw-alias-state-warn-primary': '#b7791f'
+  '--dsw-alias-state-warn-primary': '#b7791f',
+  '--mc-dur-instant': '0.001ms',
+  '--mc-dur-none': '0ms',
+  '--mc-dur-xs': '100ms',
+  '--mc-dur-120': '120ms',
+  '--mc-dur-fast': '140ms',
+  '--mc-dur-150': '150ms',
+  '--mc-dur-sm': '160ms',
+  '--mc-dur-180': '180ms',
+  '--mc-dur-200': '200ms',
+  '--mc-dur-base': '220ms',
+  '--mc-dur-md': '240ms',
+  '--mc-dur-slow': '340ms',
+  '--mc-dur-380': '380ms',
+  '--mc-dur-480': '480ms',
+  '--mc-dur-xl': '560ms',
+  '--mc-dur-800': '800ms',
+  '--mc-dur-900': '900ms',
+  '--mc-dur-loop': '1100ms',
+  '--mc-dur-pulse': '1400ms',
+  '--mc-dur-shimmer': '1600ms',
+  '--mc-ease': 'cubic-bezier(.22, .82, .24, 1)',
+  '--mc-ease-default': 'ease',
+  '--mc-ease-in-out': 'ease-in-out',
+  '--mc-ease-linear': 'linear',
+  '--mc-ease-decelerate': 'cubic-bezier(.2, .8, .2, 1)',
+  '--mc-ease-spring': 'cubic-bezier(.2, 1.1, .3, 1)',
+  '--mc-ease-bounce': 'cubic-bezier(.2, 1.25, .4, 1)',
+  '--mc-ease-overshoot': 'cubic-bezier(.2, .9, .25, 1.2)'
 }
 for (const [key, value] of Object.entries(tokens)) document.documentElement.style.setProperty(key, value)
 document.documentElement.style.background = tokens['--dsw-alias-bg-base']
@@ -82,6 +110,15 @@ function Fixture() {
   const menuItems = [
     { id: 'open', type: 'item', label: '打开弹窗', icon: null, onSelect: () => setDialogOpen(true) },
     { id: 'notify', type: 'item', label: '发一条通知', onSelect: notifyWithAction },
+    {
+      id: 'more',
+      type: 'submenu',
+      label: '更多操作',
+      items: [
+        { id: 'sub-open-search', type: 'item', label: '从子菜单打开搜索', onSelect: () => setSearchOpen(true) },
+        { id: 'sub-notify', type: 'item', label: '从子菜单发通知', onSelect: notifyWithAction }
+      ]
+    },
     { id: 'sep', type: 'separator' },
     { id: 'danger', type: 'item', label: '删除（演示）', danger: true, onSelect: () => setRootConfirmOpen(true) }
   ]
@@ -134,6 +171,7 @@ function Fixture() {
         <div id="legacy-ctx-area" tabIndex={0}
           onContextMenu={(event) => legacyMenu.open(event, [
             { label: '旧式菜单项', hint: '从坐标打开', onSelect: () => setToastResult('旧式菜单已选') },
+            { label: '旧式菜单打开弹窗', hint: '焦点交给新弹窗', onSelect: () => setDialogOpen(true) },
             { separator: true },
             { label: '危险项（演示）', danger: true, onSelect: () => setToastResult('已选危险项') }
           ])}

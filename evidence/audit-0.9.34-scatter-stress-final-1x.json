@@ -1,0 +1,57 @@
+{
+  "out": {
+    "60": {
+      "cards": 60,
+      "rendered": 62,
+      "readyMs": 630,
+      "loadFrames": {
+        "frames": 34,
+        "medianGapMs": 16.7,
+        "p95GapMs": 33.3,
+        "maxGapMs": 33.3,
+        "over33ms": 2
+      },
+      "feedFrames": {
+        "frames": 1,
+        "medianGapMs": 16.8,
+        "p95GapMs": 16.8,
+        "maxGapMs": 16.8,
+        "over33ms": 0
+      },
+      "scatterFrames": {
+        "frames": 30,
+        "medianGapMs": 16.7,
+        "p95GapMs": 16.7,
+        "maxGapMs": 16.7,
+        "over33ms": 0
+      }
+    },
+    "500": {
+      "cards": 500,
+      "rendered": 143,
+      "readyMs": 576,
+      "loadFrames": {
+        "frames": 31,
+        "medianGapMs": 16.7,
+        "p95GapMs": 16.8,
+        "maxGapMs": 33.3,
+        "over33ms": 1
+      },
+      "feedFrames": {
+        "frames": 2,
+        "medianGapMs": 83.2,
+        "p95GapMs": 83.2,
+        "maxGapMs": 83.2,
+        "over33ms": 2
+      },
+      "scatterFrames": {
+        "frames": 31,
+        "medianGapMs": 16.7,
+        "p95GapMs": 16.8,
+        "maxGapMs": 16.8,
+        "over33ms": 0
+      }
+    }
+  },
+  "errors": []
+}

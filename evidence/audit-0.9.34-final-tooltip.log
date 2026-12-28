@@ -1,0 +1,14 @@
+  ok  viewport-leave: closed state plays mcuiFadeOut 0.1s ({"present":true,"state":"closed","anim":"mcuiFadeOut","dur":"0.1s"})
+  ok  viewport-leave: tooltip unmounts after exit animation (141ms after observing closed)
+  ok  in-viewport single synthetic move: Radix grace area waits for another pointermove (still delayed-open)
+  ok  in-viewport leave: closed state plays mcuiFadeOut
+  ok  in-viewport leave: tooltip unmounts after exit animation
+  ok  hoverable content: pointer over tooltip keeps it open
+  ok  hoverable content: leaving tooltip closes and unmounts
+  ok  focus open state is instant-open
+  ok  blur closes tooltip
+  ok  Escape closes tooltip
+  ok  reopen after close works (delayed-open)
+  ok  no browser runtime errors
+
+PASS: 12/12 tooltip checks

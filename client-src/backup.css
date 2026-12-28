@@ -227,15 +227,15 @@
 .mc-backup-inspect .mc-actions { margin-top: 0; }
 
 /* 备份分组：高度 + 透明度过渡（折叠时子内容仍保留状态，但不可聚焦） */
-.mc-backup-collapse { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .22s cubic-bezier(.22,.82,.24,1), opacity .18s ease; }
+.mc-backup-collapse { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--mc-dur-base) var(--mc-ease), opacity var(--mc-dur-180) var(--mc-ease-default); }
 .mc-backup-collapse[data-open="true"] { grid-template-rows: 1fr; opacity: 1; }
 .mc-backup-collapse > .mc-backup-rows { min-height: 0; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
-  .mc-backup-collapse { transition: opacity .01ms ease; }
+  .mc-backup-collapse { transition: opacity var(--mc-dur-instant) var(--mc-ease-default); }
 }
 .mc-backup-job, .mc-backup-result, .mc-backup-inspect, .mc-backup-inspect-list li,
 .mc-backup-package, .mc-backup-package .mc-backup-chips .mc-backup-chip {
-  animation: mc-backup-fade-in .18s cubic-bezier(.22,.82,.24,1) both;
+  animation: mc-backup-fade-in var(--mc-dur-180) var(--mc-ease) both;
 }
 @keyframes mc-backup-fade-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes mc-backup-spin { to { transform: rotate(360deg); } }

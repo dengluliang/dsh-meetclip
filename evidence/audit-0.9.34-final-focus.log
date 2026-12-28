@@ -1,0 +1,57 @@
+PASS: focus and Escape layering checks
+{
+  "results": {
+    "menuDialogCloseFocus": {
+      "triggerFocusedBefore": {
+        "tag": "DIV",
+        "id": "radix-_r_1_",
+        "cls": "mc-ui-menu ",
+        "text": "打开弹窗发一条通知更多操作删除（演示）"
+      },
+      "focusInDialog": {
+        "tag": "INPUT",
+        "id": "dialog-input",
+        "cls": "",
+        "text": ""
+      },
+      "afterClose": {
+        "tag": "BUTTON",
+        "id": "open-menu",
+        "cls": "demo-button",
+        "text": "打开菜单"
+      },
+      "leftoverMenus": []
+    },
+    "contextMenuCloseFocus": {
+      "before": {
+        "tag": "DIV",
+        "id": "legacy-ctx-area",
+        "cls": "",
+        "text": "右键（坐标菜单）"
+      },
+      "inMenu": {
+        "tag": "DIV",
+        "id": "",
+        "cls": "mc-ui-menu",
+        "text": "旧式菜单项从坐标打开旧式菜单打开弹窗焦点交给新弹窗危险项（演示）"
+      },
+      "afterClose": {
+        "tag": "DIV",
+        "id": "legacy-ctx-area",
+        "cls": "",
+        "text": "右键（坐标菜单）"
+      }
+    },
+    "inlineCapturePlusContextMenuEsc": {
+      "before": {
+        "menu": 1,
+        "inline": 1
+      },
+      "afterOneEsc": {
+        "menu": 0,
+        "inline": 1
+      }
+    }
+  },
+  "failures": []
+}

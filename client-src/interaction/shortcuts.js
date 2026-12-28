@@ -16,11 +16,27 @@ function dispatch(event) {
   // Escape is special: a menu that is only playing its exit animation may
   // still preventDefault on the way out; the open-layer guard below decides.
   if (event.defaultPrevented && event.key !== 'Escape') return
-  if (event.key === 'Escape' && hasOpenFloatingLayer(event.target)) return
   const ordered = [...entries.values()].sort((a, b) => b.order - a.order)
+  if (event.key === 'Escape' && (hasOpenFloatingLayer(event.target) || insideFloatingLayer(event.target))) {
+    // A layer owns Escape, except for explicit drag-cancel handlers. A drag
+    // inside a dialog (pack member sorting) must still cancel without closing
+    // the dialog; only entries opting in receive this event.
+    for (const entry of ordered) {
+      if (entry.escapeThroughLayers && entry.handler(event) === true) return
+    }
+    return
+  }
   for (const entry of ordered) {
     if (entry.handler(event) === true) return
   }
+}
+
+function insideFloatingLayer(target) {
+  // React can flush a layer's close synchronously before this window listener
+  // runs. The original event target may already be detached, but closest()
+  // still walks its old tree, so an Escape that started inside a menu/dialog
+  // must not fall through to a business shortcut underneath.
+  return Boolean(target?.closest?.('.mc-ui-menu, .mc-ui-dialog, .mc-ui-popover'))
 }
 
 function hasOpenFloatingLayer(target) {
@@ -45,7 +61,7 @@ function syncListener() {
   }
 }
 
-export function useShortcut(handler, { enabled = true, order = 0 } = {}) {
+export function useShortcut(handler, { enabled = true, order = 0, escapeThroughLayers = false } = {}) {
   const handlerRef = React.useRef(handler)
   handlerRef.current = handler
   const keyRef = React.useRef(null)
@@ -54,11 +70,11 @@ export function useShortcut(handler, { enabled = true, order = 0 } = {}) {
   React.useEffect(() => {
     if (!enabled) return undefined
     const key = keyRef.current
-    entries.set(key, { order, handler: (event) => handlerRef.current?.(event) })
+    entries.set(key, { order, escapeThroughLayers, handler: (event) => handlerRef.current?.(event) })
     syncListener()
     return () => {
       entries.delete(key)
       syncListener()
     }
-  }, [enabled, order])
+  }, [enabled, order, escapeThroughLayers])
 }

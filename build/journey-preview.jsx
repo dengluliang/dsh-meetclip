@@ -127,6 +127,23 @@ globalThis.fetch = async (url, options = {}) => {
     setTimeout(() => { state.setupReady = true; state.setupRunning = false }, 120)
     return json({ ok: true, job: { state: 'running', step: '安装' } })
   }
+  // Pack creation is used by the blank-canvas context menu; the fixture
+  // echoes the client-generated id so the undo bar can be exercised.
+  if (target.includes('/api/packs') && method === 'POST') {
+    const body = JSON.parse(options.body || '{}')
+    return json({
+      ok: true,
+      pack: {
+        id: body.id || 'pack-fixture',
+        title: body.title || '新卡包',
+        members: Array.isArray(body.members) ? body.members : [],
+        count: Array.isArray(body.members) ? body.members.length : 0,
+        active_count: 0,
+        created_at: 1793000000,
+        updated_at: 1793000000
+      }
+    })
+  }
   if (target.includes('/api/home')) {
     return json({
       stats: { total: 12, week: 3, duration: 25800, active: 0, live: 4, link_video: 3, meeting: 5, marks: 2 },
@@ -259,7 +276,9 @@ function settingsScene(tab) {
 }
 
 function panelScene() {
-  return <Panel t={t} />
+  // Panel expects a full-height host slot; without it the view-slot flex
+  // column collapses in the standalone fixture (undo bar lands off-screen).
+  return <div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}><Panel t={t} /></div>
 }
 
 function setupScene() {

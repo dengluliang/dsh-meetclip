@@ -1,0 +1,25 @@
+  ok  dialog: initial focus lands on the requested input
+  ok  dialog: Tab focus stays inside
+  ok  dialog: Esc closes and focus returns to opener
+  ok  nested confirm: focus moves inside the top layer
+  ok  nested dialog: Esc closes only the top layer
+  ok  nested dialog: focus returns to the opener inside the lower dialog
+  ok  nested dialog: second Esc closes the lower dialog and restores its opener
+  ok  confirm: uses the unified styled layer
+  ok  confirm: cancel receives initial focus
+  ok  confirm: focus returns to its opener
+  ok  menu → dialog: focus lands inside the new dialog
+  ok  popover: content stays interactive
+  ok  popover: Esc closes and restores focus to trigger
+  ok  tooltip: uses the unified styled layer
+  ok  context menu: opens on contextmenu and closes with Esc
+  ok  imperative context menu anchors near the pointer (422, 326)
+  ok  imperative context menu: opens from coordinates and invokes the legacy action shape
+  ok  search: keyboard Enter selects an item (产品周会)
+  ok  toast: notification reaches the single host
+  ok  toast: action button invokes the caller callback
+  ok  sortable: Space/ArrowDown/Space reorders (a,b,c → b,a,c)
+  ok  reduced motion: dialog animation duration collapses (1e-06s)
+  ok  no browser runtime errors
+
+PASS: 23 checks

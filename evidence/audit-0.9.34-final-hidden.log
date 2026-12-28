@@ -1,0 +1,37 @@
+PASS: hidden-view shortcut gating checks
+{
+  "detailMountedHidden": 1,
+  "homeFindbarAfterMetaF": 0,
+  "recordsFindbarAfterMetaF": 1,
+  "findbarAfterEscape": 0,
+  "tabSemantics": {
+    "listRole": "group",
+    "listLabel": "记录列表",
+    "listLabelledby": null,
+    "listTabindex": null,
+    "controls": [
+      {
+        "id": "mc-tabpanel-14",
+        "targetClass": "mc-list",
+        "exists": true
+      },
+      {
+        "id": "mc-tabpanel-14",
+        "targetClass": "mc-list",
+        "exists": true
+      },
+      {
+        "id": "mc-tabpanel-14",
+        "targetClass": "mc-list",
+        "exists": true
+      },
+      {
+        "id": "mc-tabpanel-14",
+        "targetClass": "mc-list",
+        "exists": true
+      }
+    ]
+  },
+  "errors": [],
+  "failures": []
+}

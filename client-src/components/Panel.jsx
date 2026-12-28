@@ -19,6 +19,12 @@ import { Dialog } from '../interaction/dialog.jsx'
 import { Presence } from '../interaction/presence.jsx'
 import { useShortcut } from '../interaction/shortcuts.js'
 
+// Both views stay mounted now (to preserve their local state). Memoizing them
+// keeps unrelated panel state — dialogs, library menus, search — from
+// re-rendering the whole kept-alive view on every open/close.
+const MemoHomePage = React.memo(HomePage)
+const MemoRecordsBrowser = React.memo(RecordsBrowser)
+
 export function Panel({ t }) {
   const [data, setData] = React.useState(null)
   const [error, setError] = React.useState('')
@@ -277,6 +283,17 @@ export function Panel({ t }) {
     openRecord({ id, title: '正在处理…' })
   }, [openRecord])
 
+  const handleNewCapture = React.useCallback(({ url = '', urls = null, kind = '' } = {}) => {
+    setNewInitialUrl(url)
+    setNewInitialUrls(Array.isArray(urls) && urls.length ? urls : null)
+    setNewInitialKind(kind)
+    setNewOpen(true)
+  }, [])
+  const clearBatchFocus = React.useCallback(() => setBatchFocus(null), [])
+  const clearPackFocus = React.useCallback(() => setPackFocus(null), [])
+  const clearNoteFocus = React.useCallback(() => setNoteFocus(null), [])
+  const refreshStatus = React.useCallback(() => setRevision((value) => value + 1), [])
+
   return (
     <div className="mc-root">
       <div className="mc-ambient" aria-hidden="true"><i /><i /><i /></div>
@@ -371,24 +388,20 @@ export function Panel({ t }) {
 
       {!error && data && !setupBlocked && !forceSetup && visitedViews.home ? (
         <div className="mc-view-slot" hidden={view !== 'home'}>
-        <HomePage
+        <MemoHomePage
           t={t}
+          active={view === 'home'}
           revision={homeRevision}
           onOpenRecord={openRecord}
-          onNewCapture={({ url = '', urls = null, kind = '' } = {}) => {
-            setNewInitialUrl(url)
-            setNewInitialUrls(Array.isArray(urls) && urls.length ? urls : null)
-            setNewInitialKind(kind)
-            setNewOpen(true)
-          }}
+          onNewCapture={handleNewCapture}
           onToast={showNotice}
           onCaptureCreated={handleCaptureCreated}
           batchFocus={batchFocus}
-          onBatchFocusHandled={() => setBatchFocus(null)}
+          onBatchFocusHandled={clearBatchFocus}
           packFocus={packFocus}
-          onPackFocusHandled={() => setPackFocus(null)}
+          onPackFocusHandled={clearPackFocus}
           noteFocus={noteFocus}
-          onNoteFocusHandled={() => setNoteFocus(null)}
+          onNoteFocusHandled={clearNoteFocus}
           library={activeLibrary}
           dataDir={data?.locations?.dataDirCanonical || data?.locations?.dataDir || data?.library?.dataDir || ''}
         />
@@ -397,11 +410,12 @@ export function Panel({ t }) {
 
       {!error && data && !setupBlocked && !forceSetup && visitedViews.library ? (
         <div className="mc-view-slot" hidden={view !== 'library'}>
-        <RecordsBrowser
+        <MemoRecordsBrowser
           key={data?.library?.id || data?.library?.dataDir || data?.locations?.dataDir || 'default'}
           t={t}
+          active={view === 'library'}
           statusData={data}
-          onStatusRefresh={() => setRevision((value) => value + 1)}
+          onStatusRefresh={refreshStatus}
         />
         </div>
       ) : null}

@@ -40,6 +40,16 @@ export function Popover({
     ],
     whileElementsMounted: autoUpdate
   })
+  const floatingRef = React.useRef(null)
+  const setFloating = React.useCallback((node) => {
+    floatingRef.current = node
+    refs.setFloating(node)
+  }, [refs.setFloating])
+  React.useEffect(() => {
+    if (open) return
+    const active = document.activeElement
+    if (floatingRef.current && active && floatingRef.current.contains(active)) active.blur?.()
+  }, [open])
   const click = useClick(context)
   const dismiss = useDismiss(context)
   const role = useRole(context, { role: 'dialog' })
@@ -51,9 +61,10 @@ export function Popover({
       {mounted ? createPortal(
         <FloatingFocusManager context={context} modal={false} initialFocus={-1} returnFocus>
           <div
-            ref={refs.setFloating}
+            ref={setFloating}
             className={`mc-ui-popover ${className}`}
             aria-label={label}
+            inert={!open}
             data-state={open ? 'open' : 'closed'}
             data-placement={actualPlacement}
             style={{ ...floatingStyles, visibility: isPositioned ? 'visible' : 'hidden' }}
@@ -73,11 +84,26 @@ export function Popover({
 /* --------------------------------------------------------- */
 
 export function Tooltip({ content, children, side = 'top' }) {
+  const [open, setOpen] = React.useState(false)
+  // Radix 1.5 keeps hoverable content open by waiting for a later
+  // pointermove outside its grace area after the trigger's pointerleave.
+  // When the pointer leaves the viewport there is no such move, so the
+  // tooltip would stay open while the pointer is outside the window. Close
+  // on window leave (relatedTarget === null) while keeping the
+  // trigger→content hover path intact.
+  React.useEffect(() => {
+    if (!open) return undefined
+    const handlePointerOut = (event) => {
+      if (event.relatedTarget == null) setOpen(false)
+    }
+    document.addEventListener('pointerout', handlePointerOut, true)
+    return () => document.removeEventListener('pointerout', handlePointerOut, true)
+  }, [open])
   return (
-    <TooltipPrimitive.Root>
+    <TooltipPrimitive.Root open={open} onOpenChange={setOpen}>
       <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
-        <TooltipPrimitive.Content className="mc-ui-tooltip" side={side} sideOffset={7} collisionPadding={10}>
+        <TooltipPrimitive.Content className="mc-ui-tooltip" side={side} sideOffset={7} collisionPadding={10} inert={!open}>
           {content}
           <TooltipPrimitive.Arrow className="mc-ui-tooltip-arrow" />
         </TooltipPrimitive.Content>

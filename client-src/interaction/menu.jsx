@@ -97,6 +97,7 @@ export function Menu({ trigger, items, align = 'start', label, className = '', d
       onOpenChange={(next) => {
         setOpen(next)
         if (next) setPortalMounted(true)
+        else if (document.activeElement?.closest?.('.mc-ui-menu')) document.activeElement.blur()
       }}
     >
       <DropdownMenu.Trigger ref={triggerRef} asChild>{triggerWithId}</DropdownMenu.Trigger>
@@ -104,6 +105,7 @@ export function Menu({ trigger, items, align = 'start', label, className = '', d
       <DropdownMenu.Portal forceMount={!open}>
         <DropdownMenu.Content
           forceMount={!open}
+          inert={!open}
           className={`mc-ui-menu ${className}`}
           align={align}
           sideOffset={8}
@@ -156,12 +158,13 @@ export function ContextMenuArea({ children, items, className = '' }) {
       onOpenChange={(next) => {
         setOpen(next)
         if (next) setPortalMounted(true)
+        else if (document.activeElement?.closest?.('.mc-ui-menu')) document.activeElement.blur()
       }}
     >
       <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
       {portalMounted ? (
       <ContextMenu.Portal forceMount={!open}>
-        <ContextMenu.Content forceMount={!open} className={`mc-ui-menu ${className}`} collisionPadding={12}>
+        <ContextMenu.Content forceMount={!open} inert={!open} className={`mc-ui-menu ${className}`} collisionPadding={12}>
           {renderItems(ContextMenu, items)}
         </ContextMenu.Content>
       </ContextMenu.Portal>
@@ -235,6 +238,7 @@ export function useContextMenu() {
 export function ContextMenuOverlay({ menu, onClose }) {
   const triggerRef = React.useRef(null)
   const [closing, setClosing] = React.useState(null)
+  const lastClosedRef = React.useRef(null)
   const restoreTimersRef = React.useRef([])
   // Radix's context menu records the anchor point in its Trigger's own
   // contextmenu handler. Opening it through a controlled `open` prop before
@@ -253,14 +257,33 @@ export function ContextMenuOverlay({ menu, onClose }) {
     for (const timer of restoreTimersRef.current) clearTimeout(timer)
     restoreTimersRef.current = []
   }, [])
+  // The closing menu is force-mounted for 180ms, so focus is still on a menu
+  // item during the 0/80/150 retries and they all skip. Once the menu has
+  // actually unmounted (focus falls to body), restore the anchor on the next
+  // frame. Opening another layer first must keep focus there.
+  React.useEffect(() => {
+    if (displayed) return undefined
+    const previous = lastClosedRef.current
+    if (!previous) return undefined
+    lastClosedRef.current = null
+    const frame = requestAnimationFrame(() => {
+      if (document.querySelector('[role="dialog"][aria-modal="true"], [role="menu"]')) return
+      const active = document.activeElement
+      if (active && active !== document.body) return
+      if (previous.anchor?.isConnected) previous.anchor.focus?.()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [displayed])
 
   function requestClose() {
     if (!menu) return
     const previous = menu
+    if (document.activeElement?.closest?.('.mc-ui-menu')) document.activeElement.blur()
+    lastClosedRef.current = previous
     setClosing(previous)
     onClose?.()
     const restore = () => {
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (document.querySelector('[role="dialog"][aria-modal="true"], [role="menu"]')) return
       const active = document.activeElement
       if (active && active !== document.body) return
       if (previous.anchor?.isConnected) previous.anchor.focus?.()
@@ -292,6 +315,7 @@ export function ContextMenuOverlay({ menu, onClose }) {
       <ContextMenu.Portal forceMount={!menu}>
         <ContextMenu.Content
           forceMount={!menu}
+          inert={!menu}
           className="mc-ui-menu"
           collisionPadding={12}
           data-mc-restore-id={displayed.id}

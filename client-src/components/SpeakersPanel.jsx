@@ -15,10 +15,12 @@ export function SpeakersPanel({ detail, sessionId, onReload, t }) {
   const [confirm, setConfirm] = React.useState(null)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState('')
+  const [renameError, setRenameError] = React.useState('')
   const [notice, setNotice] = React.useState('')
   const [plan, setPlan] = React.useState(null)
   const [menuSpeaker, setMenuSpeaker] = React.useState('')
   const { menu, open: openMenu, close: closeMenu } = useContextMenu()
+  const busyRef = React.useRef(false)
 
   const speakers = React.useMemo(() => {
     const raw = new Map()
@@ -53,6 +55,8 @@ export function SpeakersPanel({ detail, sessionId, onReload, t }) {
   React.useEffect(() => { loadPlan() }, [loadPlan, detail?.transcripts?.length])
 
   async function run(label, operation) {
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError('')
     setNotice('')
@@ -63,13 +67,24 @@ export function SpeakersPanel({ detail, sessionId, onReload, t }) {
     } catch (failure) {
       setError(failure?.message || String(failure))
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
 
+  function startRename(speaker) {
+    setEditing(speaker.key)
+    setDraft(speaker.name)
+    setRenameError('')
+    setError('')
+  }
+
   async function rename(speaker) {
+    if (busyRef.current) return
     const name = draft.trim()
-    if (!name || name === speaker.name) { setEditing(null); return }
+    if (!name) { setRenameError('姓名不能为空'); return }
+    if (name === speaker.name) { setRenameError(''); setEditing(null); return }
+    setRenameError('')
     const existing = speakers.find((item) => item.key !== speaker.key && item.name === name)
     const apply = async () => {
       await run('rename', async () => {
@@ -91,16 +106,9 @@ export function SpeakersPanel({ detail, sessionId, onReload, t }) {
     await apply()
   }
 
-  async function merge(speaker) {
-    if (!merging || merging === speaker.key) return
-    await run('merge', async () => {
-      await updateSpeakers(sessionId, {}, { [speaker.key]: merging })
-      setMerging(null)
-    })
-  }
-
   async function guess() {
-    if (busy) return
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError('')
     setNotice('')
@@ -114,6 +122,7 @@ export function SpeakersPanel({ detail, sessionId, onReload, t }) {
     } catch (failure) {
       setError(failure?.message || String(failure))
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
@@ -144,8 +153,10 @@ export function SpeakersPanel({ detail, sessionId, onReload, t }) {
         return (
         <div key={speaker.key} className="mc-speaker" style={{ borderLeftColor: speaker.color }}
           data-menu={menuSpeaker === speaker.key ? 'true' : undefined}
-          onContextMenu={(event) => { setMenuSpeaker(speaker.key); openMenu(event, [
-            { id: 'rename', label: '重命名…', onSelect: () => { setEditing(speaker.key); setDraft(speaker.name) } },
+          onContextMenu={(event) => {
+            if (busyRef.current) return
+            setMenuSpeaker(speaker.key); openMenu(event, [
+            { id: 'rename', label: '重命名…', onSelect: () => startRename(speaker) },
             {
               id: 'merge',
               label: '合并到',
@@ -158,15 +169,20 @@ export function SpeakersPanel({ detail, sessionId, onReload, t }) {
           ]) }}>
           <div className="mc-speaker-head">
             {editing === speaker.key ? (
-              <input className="mc-input mc-speaker-input" autoFocus value={draft}
-                onChange={(event) => setDraft(event.target.value)}
+              <input className={`mc-input mc-speaker-input${renameError ? ' mc-invalid' : ''}`} autoFocus value={draft}
+                aria-invalid={renameError ? 'true' : undefined}
+                aria-describedby={renameError ? 'mc-speaker-rename-error' : (error ? 'mc-speaker-error' : undefined)}
+                onChange={(event) => { setDraft(event.target.value); setRenameError(''); if (error) setError('') }}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter') { event.preventDefault(); rename(speaker) }
-                  if (event.key === 'Escape') setEditing(null)
+                  if (event.key === 'Escape') { setEditing(null); setRenameError(''); return }
+                  if (event.key !== 'Enter' || event.shiftKey) return
+                  if (event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return
+                  event.preventDefault()
+                  rename(speaker)
                 }} />
             ) : (
               <button type="button" className="mc-speaker-name" style={{ color: speaker.color }}
-                onDoubleClick={() => { setEditing(speaker.key); setDraft(speaker.name) }}
+                onDoubleClick={() => { if (!busyRef.current) startRename(speaker) }}
                 title="双击重命名">
                 {speaker.name}
               </button>
@@ -196,15 +212,17 @@ export function SpeakersPanel({ detail, sessionId, onReload, t }) {
             {editing === speaker.key ? (
               <>
                 <button type="button" className="mc-button mc-button-small" disabled={busy} onClick={() => rename(speaker)}>保存</button>
-                <button type="button" className="mc-button mc-button-small" onClick={() => setEditing(null)}>取消</button>
+                <button type="button" className="mc-button mc-button-small" onClick={() => { setEditing(null); setRenameError('') }}>取消</button>
               </>
             ) : (
               <>
-                <button type="button" className="mc-button mc-button-small" onClick={() => { setEditing(speaker.key); setDraft(speaker.name) }}>改名</button>
+                <button type="button" className="mc-button mc-button-small" disabled={busy} onClick={() => startRename(speaker)}>改名</button>
                 <select className="mc-input mc-select mc-select-small" disabled={busy}
                   value={mergingFrom === speaker.key ? (merging || '') : ''}
                   aria-label={`把 ${speaker.name} 合并到…`}
+                  aria-describedby={error ? 'mc-speaker-error' : undefined}
                   onChange={(event) => {
+                    if (error) setError('')
                     const target = event.target.value
                     if (!target) { setMerging(''); setMergingFrom(''); return }
                     setMerging(target)
@@ -225,10 +243,13 @@ export function SpeakersPanel({ detail, sessionId, onReload, t }) {
               </>
             )}
           </div>
+          {editing === speaker.key && renameError ? (
+            <p className="mc-error-text" role="alert" id="mc-speaker-rename-error">{renameError}</p>
+          ) : null}
         </div>
         )
       })}
-      {error ? <p className="mc-error-text" role="alert">{error}</p> : null}
+      {error ? <p className="mc-error-text" role="alert" id="mc-speaker-error">{error}</p> : null}
       <ConfirmDialog
         open={Boolean(confirm)}
         onOpenChange={(next) => {
@@ -252,6 +273,7 @@ export function SpeakersPanel({ detail, sessionId, onReload, t }) {
   )
 
   async function mergeWith(speaker, target) {
+    if (busyRef.current) return
     await run('merge', async () => {
       await updateSpeakers(sessionId, {}, { [speaker.key]: target })
       setMerging('')

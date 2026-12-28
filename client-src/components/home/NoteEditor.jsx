@@ -39,6 +39,7 @@ export function NoteEditor({ left, top, text = '', title = '便利签', hint = '
       style={{ left, top }}
       data-state={exiting ? 'closed' : 'open'}
       aria-hidden={exiting ? 'true' : undefined}
+      inert={exiting}
       onPointerDown={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
     >

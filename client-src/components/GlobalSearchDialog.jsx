@@ -11,8 +11,11 @@ export function GlobalSearchDialog({ t, onClose, onOpenResult, initialQuery = ''
   const [error, setError] = React.useState('')
   const [limit, setLimit] = React.useState(50)
   const composingRef = React.useRef(false)
+  const [composing, setComposing] = React.useState(false)
   const [compositionEpoch, setCompositionEpoch] = React.useState(0)
   const inputRef = React.useRef(null)
+  const lastRequestRef = React.useRef({ query: '', scope: 'all' })
+  const requestSequence = React.useRef(0)
 
   React.useEffect(() => {
     if (!initialQuery) return undefined
@@ -24,31 +27,33 @@ export function GlobalSearchDialog({ t, onClose, onOpenResult, initialQuery = ''
   }, [initialQuery])
 
   React.useEffect(() => {
-    setLimit(50)
-  }, [query, scope])
-
-  React.useEffect(() => {
     const value = query.trim()
     if (!value) {
+      requestSequence.current += 1
+      lastRequestRef.current = { query: '', scope }
       setData(null); setError(''); setLoading(false)
       return undefined
     }
+    const sameRequest = lastRequestRef.current.query === value && lastRequestRef.current.scope === scope
+    lastRequestRef.current = { query: value, scope }
     // A new query must never leave the previous rows clickable while the
     // next request is debouncing or in flight.
-    setData(null)
+    // 同一 query/scope 下只是增加 limit（加载更多）时保留旧结果，避免整列闪空再滚回顶部。
+    if (!sameRequest) setData(null)
     setError('')
     if (composingRef.current) { setLoading(false); return undefined }
     let cancelled = false
+    const sequence = ++requestSequence.current
     setLoading(true)
     const timer = setTimeout(async () => {
       try {
         const result = await globalSearch(value, scope === 'all' ? 'all' : scope, 0, limit)
-        if (!cancelled) {
+        if (!cancelled && sequence === requestSequence.current) {
           setData(result)
           setLoading(false)
         }
       } catch (failure) {
-        if (!cancelled) {
+        if (!cancelled && sequence === requestSequence.current) {
           setError(failure?.message || String(failure))
           setLoading(false)
         }
@@ -56,6 +61,25 @@ export function GlobalSearchDialog({ t, onClose, onOpenResult, initialQuery = ''
     }, 260)
     return () => { cancelled = true; clearTimeout(timer) }
   }, [query, scope, limit, compositionEpoch])
+
+  function changeQuery(next) {
+    requestSequence.current += 1
+    setQuery(next)
+    setLimit(50)
+    // 立即收起旧结果，别让新词还在防抖/请求时旧行可以点（G4）。
+    setData(null)
+    setError('')
+    setLoading(Boolean(String(next || '').trim()))
+  }
+
+  function changeScope(next) {
+    requestSequence.current += 1
+    setScope(next)
+    setLimit(50)
+    setData(null)
+    setError('')
+    setLoading(Boolean(query.trim()))
+  }
 
   const allResults = data?.results || []
   const results = allResults.filter((result) => result.kind !== 'calendar')
@@ -71,7 +95,7 @@ export function GlobalSearchDialog({ t, onClose, onOpenResult, initialQuery = ''
     groups.push({
       id: 'more',
       label: '更多',
-      items: [{ id: '__more', kind: 'more', title: '加载更多结果' }]
+      items: [{ id: '__more', kind: 'more', title: loading ? '正在加载更多…' : '加载更多结果' }]
     })
   }
   const scopes = SEARCH_SCOPES.map((item) => ({
@@ -79,15 +103,16 @@ export function GlobalSearchDialog({ t, onClose, onOpenResult, initialQuery = ''
     label: `${item.label}${visibleCount(item.id, counts) ? ` ${visibleCount(item.id, counts)}` : ''}`
   }))
   const trimmed = query.trim()
+  const waiting = loading || composing
   const emptyTitle = !trimmed ? '输入关键词开始搜索'
     : error ? '搜索失败'
-      : loading ? '正在搜索…'
+      : waiting ? '正在搜索…'
         : '没有匹配结果'
   const emptyHint = error ? error : (!trimmed ? '搜索记录、转写与笔记' : '')
 
   function open(result) {
     if (result?.id === '__more') {
-      setLimit((value) => value + 50)
+      if (!loading) setLimit((value) => value + 50)
       return
     }
     const handled = onOpenResult?.(result)
@@ -100,25 +125,30 @@ export function GlobalSearchDialog({ t, onClose, onOpenResult, initialQuery = ''
       onOpenChange={(next) => { if (!next) onClose?.() }}
       label="搜索"
       placeholder="搜索记录、转写与笔记"
+      errorText={error}
+      errorId="mc-global-search-error"
       query={query}
-      onQueryChange={setQuery}
+      onQueryChange={changeQuery}
       onCompositionChange={(composing) => {
         composingRef.current = composing
+        setComposing(composing)
         if (!composing) setCompositionEpoch((value) => value + 1)
       }}
       scopes={scopes}
       scope={scope}
-      onScopeChange={setScope}
+      onScopeChange={changeScope}
       groups={groups}
       initialFocusRef={inputRef}
       emptyTitle={emptyTitle}
       emptyHint={emptyHint}
-      statusText={data ? `${visibleTotal} 条结果${data.has_more ? '（还有更多）' : ''}` : loading ? '正在搜索…' : '输入关键词开始搜索'}
-      footerNote={error ? `搜索失败：${error}` : loading ? '正在搜索…' : '↑↓ 选择 · Enter 打开 · Esc 关闭'}
+      statusText={error ? `搜索失败：${error}`
+        : data ? `${visibleTotal} 条结果${data.has_more ? '（还有更多）' : ''}`
+          : waiting ? '正在搜索…' : '输入关键词开始搜索'}
+      footerNote={error ? `搜索失败：${error}` : waiting ? '正在搜索…' : '↑↓ 选择 · Enter 打开 · Esc 关闭'}
       onSelect={(item) => open(item)}
       renderItem={(item) => (
         item.kind === 'more' ? (
-          <span className="mc-ui-search-more">加载更多结果</span>
+          <span className="mc-ui-search-more">{loading ? '正在加载更多…' : '加载更多结果'}</span>
         ) : (
         <>
           <span className="mc-ui-search-kind">{scopeLabel(item.kind)}</span>

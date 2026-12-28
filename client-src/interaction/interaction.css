@@ -30,7 +30,6 @@
   --error-wash: color-mix(in srgb, var(--error) 12%, transparent);
   --shadow: 0 24px 64px -28px rgb(0 0 0 / .36);
   --shadow-soft: 0 12px 36px -26px rgb(0 0 0 / .3);
-  --ease-out: cubic-bezier(.22, .82, .24, 1);
   --sans: inherit;
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
   color: var(--ink);
@@ -71,7 +70,7 @@
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
-  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.2s ease, color 0.14s ease;
+  transition: background-color var(--mc-dur-fast) var(--mc-ease-default), border-color var(--mc-dur-fast) var(--mc-ease-default), box-shadow var(--mc-dur-200) var(--mc-ease-default), color var(--mc-dur-fast) var(--mc-ease-default);
 }
 .mc-ui-button:hover:not(:disabled) { border-color: var(--line-strong); background: var(--fill); }
 .mc-ui-button:active:not(:disabled) { transform: translateY(1px); }
@@ -94,7 +93,7 @@
   background: var(--fill);
   color: var(--ink-2);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition: background-color var(--mc-dur-fast) var(--mc-ease-default), color var(--mc-dur-fast) var(--mc-ease-default);
 }
 .mc-ui-icon-button:hover { background: var(--fill-2); color: var(--ink); }
 /* ---------------- dialog and overlay layer ---------------- */
@@ -109,9 +108,18 @@
   overflow: auto;
   background: color-mix(in srgb, var(--bg) 58%, transparent);
   backdrop-filter: blur(16px) saturate(1.2);
-  animation: mcuiOverlayIn 0.18s ease both;
+  animation: mcuiOverlayIn var(--mc-dur-180) var(--mc-ease-default) both;
+  will-change: opacity;
 }
-.mc-ui-overlay[data-state="closed"] { pointer-events: none; animation: mcuiOverlayOut 0.16s ease both; }
+.mc-ui-overlay[data-state="closed"] {
+  pointer-events: none;
+  /* Re-blurring a full-viewport backdrop on every fade frame is the most
+     expensive part of closing a modal. The dim still fades, but the blur is
+     released as soon as the close begins. */
+  backdrop-filter: none;
+  animation: mcuiOverlayOut var(--mc-dur-sm) var(--mc-ease-default) both;
+  will-change: opacity;
+}
 .mc-ui-dialog {
   width: min(520px, 100%);
   max-height: min(84vh, 760px);
@@ -121,10 +129,11 @@
   background: var(--panel);
   color: var(--ink);
   box-shadow: 0 36px 100px -28px rgba(14, 11, 8, 0.55);
-  animation: mcuiDialogIn 0.22s var(--ease-out) both;
+  animation: mcuiDialogIn var(--mc-dur-base) var(--mc-ease) both;
   transform-origin: center;
+  will-change: transform, opacity;
 }
-.mc-ui-dialog[data-state="closed"] { pointer-events: none; animation: mcuiDialogOut 0.16s ease both; }
+.mc-ui-dialog[data-state="closed"] { pointer-events: none; animation: mcuiDialogOut var(--mc-dur-sm) var(--mc-ease-default) both; }
 /* Legacy visual variants hosted by the unified Dialog. They keep their old
    content/layout classes; only the shell geometry that the unified base would
    otherwise override is restated with higher specificity. */
@@ -165,7 +174,7 @@
 .mc-ui-search-close { display: grid; place-items: center; width: 28px; height: 28px; flex: none; padding: 0; border: 0; border-radius: 8px; background: var(--fill); color: var(--ink-2); cursor: pointer; }
 .mc-ui-search-close:hover { background: var(--fill-2); color: var(--ink); }
 .mc-ui-search-filters { display: flex; flex-wrap: wrap; flex: none; gap: 6px; padding: 10px 18px; border-bottom: 0.5px solid var(--line); }
-.mc-ui-chip { height: 26px; padding: 0 10px; border: 0.5px solid var(--line); border-radius: 999px; background: transparent; color: var(--ink-2); font: inherit; font-size: 11px; cursor: pointer; transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease; }
+.mc-ui-chip { height: 26px; padding: 0 10px; border: 0.5px solid var(--line); border-radius: 999px; background: transparent; color: var(--ink-2); font: inherit; font-size: 11px; cursor: pointer; transition: background-color var(--mc-dur-fast) var(--mc-ease-default), color var(--mc-dur-fast) var(--mc-ease-default), border-color var(--mc-dur-fast) var(--mc-ease-default); }
 .mc-ui-chip:hover { background: var(--fill); color: var(--ink); }
 .mc-ui-chip[data-active="true"] { border-color: transparent; background: var(--primary); color: var(--primary-ink); }
 .mc-ui-search-results { display: block; flex: 1 1 auto; min-height: 100px; overflow-y: auto; padding: 7px 8px 8px; overscroll-behavior: contain; scrollbar-width: thin; }
@@ -191,9 +200,9 @@
 .mc-ui-dialog-foot-note { display: inline-flex; align-items: flex-start; gap: 6px; max-width: 310px; color: var(--ink-3); font-size: 10px; line-height: 1.55; }
 /* ---------------- sortable ---------------- */
 .mc-ui-sortable { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.mc-ui-sortable-row { display: flex; align-items: center; gap: 9px; padding: 9px 9px 9px 8px; border: 0.5px solid var(--line); border-radius: 13px; background: var(--panel); transition: box-shadow 0.18s ease, border-color 0.16s ease; }
+.mc-ui-sortable-row { display: flex; align-items: center; gap: 9px; padding: 9px 9px 9px 8px; border: 0.5px solid var(--line); border-radius: 13px; background: var(--panel); transition: box-shadow var(--mc-dur-180) var(--mc-ease-default), border-color var(--mc-dur-sm) var(--mc-ease-default); }
 .mc-ui-sortable-row[data-dragging="true"] { border-color: var(--line-strong); box-shadow: var(--shadow); }
-.mc-ui-drag-handle { display: grid; place-items: center; width: 30px; height: 30px; flex: none; padding: 0; border: 0.5px solid var(--line); border-radius: 9px; background: var(--fill); color: var(--ink-3); cursor: grab; touch-action: none; transition: color 0.14s ease, background-color 0.14s ease, opacity 0.14s ease, transform 0.14s ease; }
+.mc-ui-drag-handle { display: grid; place-items: center; width: 30px; height: 30px; flex: none; padding: 0; border: 0.5px solid var(--line); border-radius: 9px; background: var(--fill); color: var(--ink-3); cursor: grab; touch-action: none; transition: color var(--mc-dur-fast) var(--mc-ease-default), background-color var(--mc-dur-fast) var(--mc-ease-default), opacity var(--mc-dur-fast) var(--mc-ease-default), transform var(--mc-dur-fast) var(--mc-ease-default); }
 .mc-ui-drag-handle:hover { background: var(--fill-2); color: var(--ink); }
 .mc-ui-drag-handle:active { cursor: grabbing; }
 .mc-ui-drag-handle .mc-ui-icon { pointer-events: none; }
@@ -201,7 +210,7 @@
 .mc-ui-sortable--grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 16px; }
 .mc-ui-sortable--grid .mc-ui-sortable-row { display: block; padding: 0; border: 0; background: transparent; box-shadow: none; }
 .mc-ui-sortable--grid .mc-ui-sortable-row[data-dragging="true"] { box-shadow: none; }
-.mc-ui-sortable--grid .mc-ui-sortable-row[data-dragging="true"] .mc-ui-sortable-content { opacity: .86; transform: scale(1.018); transition: transform .16s ease, opacity .16s ease; }
+.mc-ui-sortable--grid .mc-ui-sortable-row[data-dragging="true"] .mc-ui-sortable-content { opacity: .86; transform: scale(1.018); transition: transform var(--mc-dur-sm) var(--mc-ease-default), opacity var(--mc-dur-sm) var(--mc-ease-default); }
 .mc-ui-sortable--grid .mc-ui-sortable-content { display: block; }
 .mc-ui-sortable--grid .mc-ui-drag-handle {
   position: absolute; top: 8px; left: 8px; z-index: 4; opacity: 0;
@@ -226,9 +235,8 @@
   font-size: 12px;
   transform-origin: var(--radix-dropdown-menu-content-transform-origin, var(--radix-context-menu-content-transform-origin, top left));
 }
-.mc-ui-menu[data-state="open"] { animation: mcuiMenuIn 0.15s var(--ease-out) both; }
-.mc-ui-menu[data-state="closed"] { animation: mcuiMenuOut 0.12s ease both; pointer-events: none; }
-.mc-ui-menu--sub[data-state="closed"] { animation: none; }
+.mc-ui-menu[data-state="open"] { animation: mcuiMenuIn var(--mc-dur-150) var(--mc-ease) both; }
+.mc-ui-menu[data-state="closed"] { animation: mcuiMenuOut var(--mc-dur-120) var(--mc-ease-default) both; pointer-events: none; }
 .mc-ui-menu--sub { min-width: 194px; }
 .mc-ui-menu-item { display: flex; align-items: center; gap: 9px; min-height: 32px; padding: 0 8px; border-radius: 8px; color: var(--ink); font-size: 12px; outline: none; cursor: pointer; user-select: none; }
 .mc-ui-menu-item[data-highlighted] { background: var(--fill-2); }
@@ -256,8 +264,8 @@
   color: var(--ink);
   box-shadow: var(--shadow);
 }
-.mc-ui-popover[data-state="open"] { animation: mcuiFadeIn 0.16s ease both; }
-.mc-ui-popover[data-state="closed"] { animation: mcuiFadeOut 0.14s ease both; pointer-events: none; }
+.mc-ui-popover[data-state="open"] { animation: mcuiFadeIn var(--mc-dur-sm) var(--mc-ease-default) both; }
+.mc-ui-popover[data-state="closed"] { animation: mcuiFadeOut var(--mc-dur-fast) var(--mc-ease-default) both; pointer-events: none; }
 .mc-ui-tooltip {
   z-index: 1300;
   max-width: 270px;
@@ -272,8 +280,8 @@
   text-align: center;
 }
 .mc-ui-tooltip[data-state="delayed-open"],
-.mc-ui-tooltip[data-state="instant-open"] { animation: mcuiFadeIn 0.12s ease both; }
-.mc-ui-tooltip[data-state="closed"] { animation: mcuiFadeOut 0.1s ease both; }
+.mc-ui-tooltip[data-state="instant-open"] { animation: mcuiFadeIn var(--mc-dur-120) var(--mc-ease-default) both; }
+.mc-ui-tooltip[data-state="closed"] { animation: mcuiFadeOut var(--mc-dur-xs) var(--mc-ease-default) both; pointer-events: none; }
 .mc-ui-tooltip-arrow { fill: var(--ink); }
 
 /* ---------------- Sonner toast ---------------- */
@@ -328,10 +336,10 @@
   .mc-ui-overlay, .mc-ui-overlay *, .mc-ui-dialog, .mc-ui-dialog *,
   .mc-ui-menu, .mc-ui-popover, .mc-ui-tooltip, .mc-ui-toaster *,
   .mc-ui-sortable-row, .mc-ui-drag-handle {
-    animation-duration: 0.001ms !important;
+    animation-duration: var(--mc-dur-instant) !important;
     animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.001ms !important;
+    transition-duration: var(--mc-dur-instant) !important;
     transition-delay: 0ms !important;
     scroll-behavior: auto !important;
   }
@@ -339,11 +347,11 @@
 
 
 /* 统一层控件按压与焦点补充 */
-.mc-ui-button { transition: background-color .14s ease, border-color .14s ease, box-shadow .2s ease, color .14s ease, transform .1s ease, opacity .14s ease; }
+.mc-ui-button { transition: background-color var(--mc-dur-fast) var(--mc-ease-default), border-color var(--mc-dur-fast) var(--mc-ease-default), box-shadow var(--mc-dur-200) var(--mc-ease-default), color var(--mc-dur-fast) var(--mc-ease-default), transform var(--mc-dur-xs) var(--mc-ease-default), opacity var(--mc-dur-fast) var(--mc-ease-default); }
 .mc-ui-button:not(:disabled):active { transform: translateY(1px) scale(.98); }
-.mc-ui-icon-button { transition: background-color .14s ease, border-color .14s ease, color .14s ease, transform .1s ease; }
+.mc-ui-icon-button { transition: background-color var(--mc-dur-fast) var(--mc-ease-default), border-color var(--mc-dur-fast) var(--mc-ease-default), color var(--mc-dur-fast) var(--mc-ease-default), transform var(--mc-dur-xs) var(--mc-ease-default); }
 .mc-ui-icon-button:not(:disabled):active, .mc-ui-chip:active { transform: scale(.94); }
-.mc-ui-chip { transition: background-color .14s ease, border-color .14s ease, color .14s ease, transform .1s ease; }
+.mc-ui-chip { transition: background-color var(--mc-dur-fast) var(--mc-ease-default), border-color var(--mc-dur-fast) var(--mc-ease-default), color var(--mc-dur-fast) var(--mc-ease-default), transform var(--mc-dur-xs) var(--mc-ease-default); }
 .mc-ui-menu-item:active { background: var(--fill-2); }
 .mc-ui-menu-item.is-danger:active { background: var(--error-wash); }
 .mc-ui-menu [role="menuitemcheckbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

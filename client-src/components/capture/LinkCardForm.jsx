@@ -20,6 +20,13 @@ const KIND_LABELS = {
   video: '视频'
 }
 
+let formSerial = 0
+function useFormId() {
+  const ref = React.useRef(0)
+  if (!ref.current) ref.current = ++formSerial
+  return ref.current
+}
+
 /** 浏览器侧只做形态检查；真正的域名/尺寸/权限校验在 Host 与后端。 */
 export function looksLikeFeishuDoc(value) {
   try {
@@ -77,6 +84,9 @@ function previewMeta(preview, t) {
  * 先预读标题/站点/摘要，确认后由 Host 读正文并写会摘卡片；读不到正文时仍可仅登记链接。
  */
 export function LinkCardForm({ t, onClose, onCreated, initialUrl = '', onBusyChange }) {
+  const formId = useFormId()
+  const cardErrorId = `mc-link-card-error-${formId}`
+  const previewErrorId = `mc-link-preview-error-${formId}`
   const [url, setUrl] = React.useState(initialUrl)
   const [title, setTitle] = React.useState('')
   const [busy, setBusy] = React.useState('')
@@ -199,13 +209,16 @@ export function LinkCardForm({ t, onClose, onCreated, initialUrl = '', onBusyCha
   const primaryLabel = busy === 'read' ? t('home.doc.reading')
     : preview ? (linkOnlyPreview ? t('home.doc.createLinkOnly') : t('home.doc.create'))
       : t('home.doc.read')
+  const urlInvalid = Boolean(error)
+  const urlDescribedBy = [error ? cardErrorId : '', previewError ? previewErrorId : '']
+    .filter(Boolean).join(' ')
 
   return (
     <div className="mc-new-form">
       <p className="mc-card-text">{t('home.doc.hint')}</p>
       <label className="mc-form-row">
         <span>{t('home.doc.url')}</span>
-        <input className="mc-input" value={url} onChange={(event) => changeUrl(event.target.value)}
+        <input className={`mc-input${urlInvalid ? ' mc-invalid' : ''}`} value={url} onChange={(event) => changeUrl(event.target.value)}
           onPaste={(event) => {
             // 分享文案里通常夹着链接；粘贴时只留链接，避免整段文案塞进输入框。
             const text = event.clipboardData?.getData?.('text') || ''
@@ -216,7 +229,7 @@ export function LinkCardForm({ t, onClose, onCreated, initialUrl = '', onBusyCha
             }
           }}
           placeholder="https://mp.weixin.qq.com/s/… · https://example.com/article" spellCheck={false} autoFocus
-          aria-invalid={error ? 'true' : undefined} aria-describedby={error ? 'mc-link-card-error' : undefined} />
+          aria-invalid={urlInvalid ? 'true' : undefined} aria-describedby={urlDescribedBy || undefined} />
       </label>
 
       {previewing ? <div className="mc-inline-note" role="status">{t('home.doc.previewing')}</div> : null}
@@ -238,7 +251,7 @@ export function LinkCardForm({ t, onClose, onCreated, initialUrl = '', onBusyCha
       ) : null}
       {previewError ? (
         <div className="mc-error-row">
-          <span className="mc-error-text" role="alert">{previewError}{previewHint ? `：${previewHint}` : ''}</span>
+          <span className="mc-error-text" role="alert" id={previewErrorId}>{previewError}{previewHint ? `：${previewHint}` : ''}</span>
           <button type="button" className="mc-button mc-button-small" onClick={retryPreview}>{t('home.doc.rePreview')}</button>
         </div>
       ) : null}
@@ -288,7 +301,7 @@ export function LinkCardForm({ t, onClose, onCreated, initialUrl = '', onBusyCha
       {feishuUrl ? <FeishuJobPanel job={feishu.status?.job} actions={feishu.actions} /> : null}
 
       {pending ? <div className="mc-inline-note" role="status">{busy === 'link' ? t('home.doc.linking') : t('home.doc.reading')}</div> : null}
-      {error ? <div className="mc-error-text" role="alert" id="mc-link-card-error">{error}{hint ? `：${hint}` : ''}</div> : null}
+      {error ? <div className="mc-error-text" role="alert" id={cardErrorId}>{error}{hint ? `：${hint}` : ''}</div> : null}
 
       <div className="mc-modal-actions">
         <button type="button" className="mc-button" disabled={pending} onClick={onClose}>{t('new.cancel')}</button>
