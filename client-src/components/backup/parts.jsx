@@ -46,7 +46,9 @@ export function GroupSection({
         <span className="mc-backup-count">{count}</span>
         <button type="button" className="mc-backup-link" onClick={onToggleOpen}>{open ? '收起' : '展开'}</button>
       </header>
-      {open ? <div className="mc-backup-rows">{children}</div> : null}
+      <div className="mc-backup-collapse" data-open={open ? 'true' : 'false'} inert={!open}>
+        <div className="mc-backup-rows">{children}</div>
+      </div>
     </section>
   )
 }

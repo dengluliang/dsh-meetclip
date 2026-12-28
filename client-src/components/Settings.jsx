@@ -7,7 +7,7 @@ import { SettingsLibraries } from './SettingsLibraries.jsx'
 import { SettingsLive } from './SettingsLive.jsx'
 import { SettingsModels } from './SettingsModels.jsx'
 import { SettingsVideo } from './SettingsVideo.jsx'
-import { prefersReducedMotion } from '../interaction/motion.js'
+import { prefersReducedMotion, withViewTransition } from '../interaction/motion.js'
 
 const TABS = [
   ['models', 'settings.tab.models', '模型'],
@@ -27,14 +27,32 @@ export function Settings({ t, initialTab = '', focusAnchor = '', focusNonce = 0,
     const saved = localStorage.getItem('meetclip.settingsTab')
     return VALID.has(saved) ? saved : 'models'
   })
+  // Tabs are mounted lazily, then kept hidden so drafts (base URL, API key,
+  // backup choices, ...) survive switching. Scroll positions are per tab.
+  const [visited, setVisited] = React.useState(() => ({ [tab]: true }))
+  const shellRef = React.useRef(null)
+  const scrollByTab = React.useRef({})
 
   function selectTab(next) {
-    setTab(next)
+    if (next === tab) return
+    const host = shellRef.current?.closest?.('.mc-settings-dialog-body')
+    if (host) scrollByTab.current[tab] = host.scrollTop
+    withViewTransition(() => {
+      setVisited((current) => (current[next] ? current : { ...current, [next]: true }))
+      setTab(next)
+    })
     localStorage.setItem('meetclip.settingsTab', next)
   }
 
   React.useEffect(() => {
-    if (VALID.has(initialTab)) setTab(initialTab)
+    const host = shellRef.current?.closest?.('.mc-settings-dialog-body')
+    if (host) host.scrollTop = scrollByTab.current[tab] || 0
+  }, [tab])
+
+  React.useEffect(() => {
+    if (!VALID.has(initialTab)) return
+    setVisited((current) => (current[initialTab] ? current : { ...current, [initialTab]: true }))
+    setTab(initialTab)
   }, [initialTab, focusNonce])
 
   React.useEffect(() => {
@@ -54,7 +72,7 @@ export function Settings({ t, initialTab = '', focusAnchor = '', focusNonce = 0,
   }
 
   return (
-    <div className="mc-settings-shell">
+    <div className="mc-settings-shell" ref={shellRef}>
       <header className="mc-settings-hero">
         <h2 className="mc-settings-title">会摘设置</h2>
       </header>
@@ -68,19 +86,21 @@ export function Settings({ t, initialTab = '', focusAnchor = '', focusNonce = 0,
         ))}
       </nav>
 
-      {tab === 'models' ? <SettingsModels t={t} /> : null}
-      {tab === 'account' ? <SettingsAccount /> : null}
-      {tab === 'libraries' ? <SettingsLibraries t={t} /> : null}
-      {tab === 'capture' ? (
+      <div className="mc-settings-pane" hidden={tab !== 'models'}>{visited.models ? <SettingsModels t={t} /> : null}</div>
+      <div className="mc-settings-pane" hidden={tab !== 'account'}>{visited.account ? <SettingsAccount /> : null}</div>
+      <div className="mc-settings-pane" hidden={tab !== 'libraries'}>{visited.libraries ? <SettingsLibraries t={t} /> : null}</div>
+      <div className="mc-settings-pane" hidden={tab !== 'capture'}>
+        {visited.capture ? (
         <div className="mc-settings-panel">
           <SettingsCapture t={t} />
           <SettingsLive t={t} />
           <SettingsVideo t={t} />
         </div>
-      ) : null}
-      {tab === 'backup' ? <SettingsBackup t={t} onClose={onClose} /> : null}
-      {tab === 'feishu' ? <SettingsFeishu /> : null}
-      {tab === 'about' ? <SettingsAbout t={t} onRestartSetup={onRestartSetup} /> : null}
+        ) : null}
+      </div>
+      <div className="mc-settings-pane" hidden={tab !== 'backup'}>{visited.backup ? <SettingsBackup t={t} onClose={onClose} /> : null}</div>
+      <div className="mc-settings-pane" hidden={tab !== 'feishu'}>{visited.feishu ? <SettingsFeishu /> : null}</div>
+      <div className="mc-settings-pane" hidden={tab !== 'about'}>{visited.about ? <SettingsAbout t={t} onRestartSetup={onRestartSetup} /> : null}</div>
     </div>
   )
 }

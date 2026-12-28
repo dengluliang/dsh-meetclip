@@ -15,9 +15,12 @@ import { SetupProgressCards } from './SetupProgressCards.jsx'
 import { MAX_MEETING_FILES, filesFromPaths, mergeMeetingFiles } from '../../lib/meetingFiles.js'
 import { ContextMenuOverlay as ContextMenu, Menu, useContextMenu } from '../../interaction/menu.jsx'
 import { ConfirmDialog } from '../../interaction/dialog.jsx'
+import { Presence, PresenceContext } from '../../interaction/presence.jsx'
+import { useFlip } from '../../interaction/flip.js'
 import { useClipboardLink } from './useClipboardLink.js'
 import { AnimatedNumber } from '../../interaction/AnimatedNumber.jsx'
-import { prefersReducedMotion } from '../../interaction/motion.js'
+import { prefersReducedMotion, withViewTransition } from '../../interaction/motion.js'
+import { notify } from '../../interaction/runtime.js'
 import { CARD_FILTERS, RECORD_FILTERS } from '../../lib/kinds.js'
 import { cancelLink, cancelSession, deleteDocCard, deleteMark, deleteSession, deleteSessions, retryLink, revealRecord } from '../../lib/api.js'
 import { openCardAgentDraft, sendPromptToAgent } from '../../lib/agent.js'
@@ -27,6 +30,18 @@ import { imageFilesFromClipboard, isBoardImage, looksLikeImageFile, stickyFromCl
 const PINS_KEY = 'meetclip.scatter.pins.v1'
 const ACTIVE_STATUSES = ['recording', 'processing', 'queued']
 const PLATFORM_LABELS = { douyin: '抖音' }
+
+// Reads PresenceContext so the bar can paint its exit state while the
+// parent's packUndo state is already null.
+function PackUndoBar({ undo, onUndo }) {
+  const exiting = React.useContext(PresenceContext)
+  return (
+    <div className="mc-pack-undo" role="status" data-state={exiting ? 'closed' : 'open'}>
+      <span>{undo.label}</span>
+      <button type="button" onClick={onUndo}>撤销</button>
+    </div>
+  )
+}
 
 const EDITABLE_SELECTOR = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]'
 const DIALOG_SELECTOR = '[role="dialog"], dialog'
@@ -138,6 +153,8 @@ function SessionCard({ item, t, onOpen, onCopyLink, onDelete, onMenu,
       onContextMenu={(event) => onMenu?.(item, event)}
       onKeyDown={(event) => {
         if (renaming) return
+        // Inner actions (delete / copy link / rename) own their Enter/Space.
+        if (event.target !== event.currentTarget) return
         if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(item) }
       }}>
       {hasCover ? <Cover item={item} sources={sources} onBroken={() => setImageFailed(true)} /> : null}
@@ -221,6 +238,7 @@ function DocWallCard({ doc, onOpen, onMenu, onDelete, t }) {
       onClick={() => onOpen(doc)}
       onContextMenu={(event) => onMenu?.(doc, event)}
       onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
           onOpen(doc)
@@ -248,6 +266,7 @@ function HighlightCard({ item, onOpen, onMenu }) {
       onClick={() => onOpen({ id: item.session_id, title: item.session_title, kind: item.kind }, item.ts)}
       onContextMenu={(event) => onMenu?.(event)}
       onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
           onOpen({ id: item.session_id, title: item.session_title, kind: item.kind }, item.ts)
@@ -401,6 +420,7 @@ function Hero({ stats, items = [], t, onFilter, onOpenRecord, onCaptureCreated, 
           }}
           placeholder={capture ? t('home.agent.captureOpen') : sending ? t('home.agent.sending') : t('home.agent.placeholder')}
           aria-label={t('home.agent.aria')} aria-busy={sending ? 'true' : 'false'} spellCheck={false} />
+        <Presence open={Boolean(capture)}>
         {capture ? (
           <CaptureInline
             key={`${capture.type}-${capture.url || (capture.files || []).map((file) => file.path).join('|') || capture.file?.path || ''}`}
@@ -414,6 +434,7 @@ function Hero({ stats, items = [], t, onFilter, onOpenRecord, onCaptureCreated, 
             onSubmitted={onCaptureSubmitted}
           />
         ) : null}
+        </Presence>
       </form>
       {sending ? <div className="mc-home-capture-note" role="status">{t('home.agent.sending')}</div> : null}
       {hint ? <div className="mc-home-capture-error" role="alert">{hint}</div> : null}
@@ -541,6 +562,11 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
   const [retryingBatches, setRetryingBatches] = React.useState({})
   const retryingBatchesRef = React.useRef(new Set())
   const [packs, setPacks] = React.useState([])
+  const [wallIntro, setWallIntro] = React.useState(true)
+  React.useEffect(() => {
+    const timer = setTimeout(() => setWallIntro(false), 700)
+    return () => clearTimeout(timer)
+  }, [])
   const packsRef = React.useRef(packs)
   packsRef.current = packs
   const [openPackId, setOpenPackId] = React.useState('')
@@ -550,6 +576,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
   const packBusyRef = React.useRef(false)
   const askingCardRef = React.useRef(false)
   const packUndoTimer = React.useRef(null)
+  const packUndoSeq = React.useRef(0)
   const undoBusyRef = React.useRef(false)
   const layoutApiRef = React.useRef(null)
   const [notes, setNotes] = React.useState([])
@@ -592,6 +619,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
   const noteFocusHandledRef = React.useRef(0)
   const [focusedNoteId, setFocusedNoteId] = React.useState('')
   const focusClearRef = React.useRef(null)
+  const noteFocusClearRef = React.useRef(null)
   const { menu, open: openMenu, close: closeMenu } = useContextMenu()
 
   // 剪贴板自动识别：已知链接（库里已有的记录/卡片）不再提示，避免复制自己写回剪贴板时打扰。
@@ -795,8 +823,28 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
       if (entry.type === PACK_TYPE) return Number(entry.item.active_count) > 0 ? 1 : 0
       return 0
     }
-    return pinnedB - pinnedA || activeOf(b) - activeOf(a) || b.at - a.at
-  }), [rawEntries, packs, pins])
+    const pinnedOrder = pinnedB - pinnedA
+    const activeOrder = activeOf(b) - activeOf(a)
+    if (pinnedOrder) return pinnedOrder
+    if (activeOrder) return activeOrder
+    if (sort === 'longest') {
+      const durationOf = (entry) => (
+        entry.type === 'session' ? Number(entry.item.duration) || 0
+          : entry.type === PACK_TYPE ? Number(entry.item.duration) || 0
+            : 0
+      )
+      const diff = durationOf(b) - durationOf(a)
+      if (diff) return diff
+    }
+    if (sort === 'marks') {
+      const marksOf = (entry) => (
+        entry.type === 'session' ? Number(entry.item.quotes ?? entry.item.marks ?? 0) || 0 : 0
+      )
+      const diff = marksOf(b) - marksOf(a)
+      if (diff) return diff
+    }
+    return b.at - a.at
+  }), [rawEntries, packs, pins, sort])
   const showHighlights = kind === 'all' || kind === 'mark'
   const showNotes = kind === 'all' || kind === 'note'
   const entries = React.useMemo(() => allEntries.filter((entry) => {
@@ -817,6 +865,12 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
     if (entry.type === 'highlight') return showHighlights
     return showNotes
   }), [allEntries, kind, showHighlights, showNotes])
+  const wallRef = React.useRef(null)
+  useFlip(wallRef, entries.map(entryKey).join('|'))
+  const scatterSeenRef = React.useRef(false)
+  React.useEffect(() => {
+    if (mode === 'scatter' && allEntries.length > 0) scatterSeenRef.current = true
+  }, [mode, allEntries.length])
   const openPack = React.useMemo(() => packById(packs, openPackId), [packs, openPackId])
 
   React.useEffect(() => {
@@ -840,6 +894,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
 
   React.useEffect(() => () => {
     if (focusClearRef.current) clearTimeout(focusClearRef.current)
+    if (noteFocusClearRef.current) clearTimeout(noteFocusClearRef.current)
   }, [])
 
   React.useEffect(() => {
@@ -887,7 +942,24 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
     if (!found) return undefined
     noteFocusHandledRef.current = noteFocus.nonce
     setKind('all')
+    const ownerPack = packs.find((pack) => (pack.members || []).some((member) => (
+      member?.type === 'note' && String(member.id) === String(found.id)
+    )))
+    if (ownerPack) {
+      // Pack member notes are hidden from the top-level wall (applyPacks), so
+      // focusing them means opening the pack that owns them.
+      setOpenPackId(ownerPack.id)
+      setPackRenameFocus(false)
+      setFocusedNoteId('')
+      onNoteFocusHandled?.()
+      return undefined
+    }
     setFocusedNoteId(String(found.id))
+    if (noteFocusClearRef.current) clearTimeout(noteFocusClearRef.current)
+    noteFocusClearRef.current = setTimeout(() => {
+      noteFocusClearRef.current = null
+      setFocusedNoteId('')
+    }, 2400)
     if (mode === 'feed') {
       setTimeout(() => {
         try {
@@ -897,7 +969,12 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
     }
     onNoteFocusHandled?.()
     return undefined
-  }, [noteFocus?.nonce, noteFocus?.id, notes, mode, onNoteFocusHandled])
+  }, [noteFocus?.nonce, noteFocus?.id, notes, packs, mode, onNoteFocusHandled])
+
+  function pickKind(next) {
+    if (next === kind) return
+    setKind(next)
+  }
 
   function togglePin(key) {
     const pinning = !pins[key]
@@ -966,7 +1043,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
 
   function schedulePackUndo(label, run) {
     if (packUndoTimer.current) clearTimeout(packUndoTimer.current)
-    setPackUndo({ label, run })
+    setPackUndo({ id: ++packUndoSeq.current, label, run })
     packUndoTimer.current = setTimeout(() => {
       packUndoTimer.current = null
       setPackUndo(null)
@@ -1167,7 +1244,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
       if (Object.keys(placements).length) layoutApiRef.current?.placeMany(placements)
       layoutApiRef.current?.remove(packKey(pack.id))
       forgetPin(packKey(pack.id))
-      setPacks((current) => current.filter((row) => String(row.id) !== String(pack.id)))
+      withViewTransition(() => setPacks((current) => current.filter((row) => String(row.id) !== String(pack.id))))
       setOpenPackId('')
       setPackRenameFocus(false)
       onToast?.(members.length
@@ -1224,19 +1301,21 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
       const goneMarks = removedOf('highlight', plan.marks)
       // load() 只刷新记录/批次/文档；便利签、图片、标记仍由 revision effect 拉取，
       // 所以这里先按执行结果就地摘掉，再让 revision 统一校准，避免删完整包还留着一张卡。
-      setNotes((current) => current.filter((row) => !goneNotes.has(String(row.id))))
-      setImages((current) => current.filter((row) => !goneImages.has(String(row.id))))
-      setHighlights((current) => current.filter((row) => !goneMarks.has(String(row.id))))
-      if (goneDocs.size) {
-        const ids = new Set([...goneDocs].map((key) => `doc:${key}`))
-        setData((current) => (current
-          ? { ...current, documents: (current.documents || []).filter((row) => !ids.has(String(row.id))) }
-          : current))
-      }
+      withViewTransition(() => {
+        setNotes((current) => current.filter((row) => !goneNotes.has(String(row.id))))
+        setImages((current) => current.filter((row) => !goneImages.has(String(row.id))))
+        setHighlights((current) => current.filter((row) => !goneMarks.has(String(row.id))))
+        if (goneDocs.size) {
+          const ids = new Set([...goneDocs].map((key) => `doc:${key}`))
+          setData((current) => (current
+            ? { ...current, documents: (current.documents || []).filter((row) => !ids.has(String(row.id))) }
+            : current))
+        }
+      })
       if (!result.failed.length) {
         layoutApiRef.current?.remove(packKey(pack.id))
         forgetPin(packKey(pack.id))
-        setPacks((current) => current.filter((row) => String(row.id) !== String(pack.id)))
+        withViewTransition(() => setPacks((current) => current.filter((row) => String(row.id) !== String(pack.id))))
         onToast?.(`已全部删除「${pack.title}」，共 ${plan.total} 张卡片`)
       } else {
         const removed = result.deletedRecords + result.deletedCards
@@ -1261,13 +1340,17 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
   }
 
   async function askAgentAboutCard(type, item) {
-    if (askingCardRef.current) return
+    if (askingCardRef.current) {
+      notify.info('正在准备 @ 卡片，请稍候…', { duration: 2000 })
+      return
+    }
     const cardId = askCardId(type, item)
     if (!cardId) {
       onToast?.('这张卡片还没有可用的标识')
       return
     }
     askingCardRef.current = true
+    const toastId = notify.loading('正在准备 @ 卡片…')
     try {
       const synced = await syncCards()
       if (synced && synced.ok === false) {
@@ -1277,8 +1360,10 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
       const card = result?.cards?.[0]
       if (!card?.path) throw new Error('这张卡片还没有生成可 @ 的文件，请稍后再试')
       await openCardAgentDraft(card, { path: dataDir })
+      notify.dismiss(toastId)
     } catch (failure) {
-      onToast?.(failure?.message || '无法在 Agent 中 @ 这张卡片')
+      notify.dismiss(toastId)
+      notify.error(failure?.message || '无法在 Agent 中 @ 这张卡片')
     } finally {
       askingCardRef.current = false
     }
@@ -1431,7 +1516,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
 
   async function dropNote(note) {
     const previous = notes
-    setNotes((current) => current.filter((row) => row.id !== note.id))
+    withViewTransition(() => setNotes((current) => current.filter((row) => row.id !== note.id)))
     try {
       await deleteStickyNote(note.id)
     } catch (failure) {
@@ -1472,7 +1557,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
 
   async function dropImage(image) {
     const previous = images
-    setImages((current) => current.filter((row) => row.id !== image.id))
+    withViewTransition(() => setImages((current) => current.filter((row) => row.id !== image.id)))
     try {
       await deleteBoardImage(image.id)
     } catch (failure) {
@@ -1525,7 +1610,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
       danger: true,
       run: async () => {
         const previous = items
-        setItems((current) => current.filter((row) => row.id !== item.id))
+        withViewTransition(() => setItems((current) => current.filter((row) => row.id !== item.id)))
         try {
           await deleteSession(item.id)
           onToast?.('已移到废纸篓')
@@ -1553,9 +1638,9 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
       danger: true,
       run: async () => {
         const previous = data
-        setData((current) => (current
+        withViewTransition(() => setData((current) => (current
           ? { ...current, documents: (current.documents || []).filter((row) => String(row.id) !== String(doc.id)) }
-          : current))
+          : current)))
         try {
           await deleteDocCard(key)
           onToast?.('已删除链接卡片')
@@ -1624,8 +1709,10 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
       run: async () => {
         const previousBatches = batches
         const previousItems = items
-        setBatches((current) => current.filter((row) => row.id !== batch.id))
-        setItems((current) => current.filter((row) => !ids.includes(row.id)))
+        withViewTransition(() => {
+          setBatches((current) => current.filter((row) => row.id !== batch.id))
+          setItems((current) => current.filter((row) => !ids.includes(row.id)))
+        })
         onToast?.(active ? '正在取消并删除…' : '正在移到废纸篓…')
         try {
           const running = (batch.members || []).filter((member) => (
@@ -1725,7 +1812,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
     ])
   }
 
-  const hero = <Hero stats={data?.stats} items={items} t={t} onFilter={setKind} onOpenRecord={onOpenRecord}
+  const hero = <Hero stats={data?.stats} items={items} t={t} onFilter={pickKind} onOpenRecord={onOpenRecord}
     onCaptureCreated={onCaptureCreated}
     onCaptureSubmitted={() => load(false)} library={library} dataDir={dataDir} />
   function docMenu(doc, event) {
@@ -1793,12 +1880,22 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
       onRenameCancel={cancelCardRename} />
   }
 
+  const scatterVisible = mode === 'scatter' && allEntries.length > 0
+  const effectiveMode = scatterVisible ? 'scatter' : 'feed'
+
   return (
-    <div className={`mc-home ${mode === 'scatter' ? 'is-scatter' : 'is-feed'}`} ref={homeRef}>
-      {mode === 'scatter' && allEntries.length > 0 && !error ? (
+    <div className={`mc-home ${effectiveMode === 'scatter' ? 'is-scatter' : 'is-feed'}`} ref={homeRef}>
+      {scatterVisible ? (
         <>
+          {error ? (
+            <div className="mc-home-error">
+              <span>摘录墙加载失败：{error}</span>
+              <button type="button" className="mc-home-ghost" onClick={() => load(true)}>重试</button>
+            </div>
+          ) : null}
           <SetupProgressCards variant="scatter" revision={localRevision} />
           <ScatterCanvas
+            skipInitialEntrance={scatterSeenRef.current && mode === 'scatter'}
             entries={allEntries}
             visibleKeys={visibleKeys}
             hero={hero}
@@ -1809,7 +1906,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
             pins={pins}
             pinningKey={pinFlash}
             focusKey={focusedBatchId ? `batch-${focusedBatchId}` : focusedNoteId ? `note-${focusedNoteId}` : ''}
-            onShowAll={() => setKind('all')}
+            onShowAll={() => pickKind('all')}
             onToast={onToast}
             onMergeCards={mergeCards}
             onBlankContextMenu={blankPackMenu}
@@ -1830,11 +1927,11 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
           <div className="mc-home-empty mc-home-empty-filter">
             <h2>没有符合条件的摘录</h2>
             <p>换一个筛选，或者回到全部。</p>
-            <button type="button" className="mc-home-ghost" onClick={() => setKind('all')}>查看全部</button>
+            <button type="button" className="mc-home-ghost" onClick={() => pickKind('all')}>查看全部</button>
           </div>
         ) : <Empty t={t} onNewCapture={onNewCapture} />) : null}
           {entries.length > 0 ? (
-            <div className="mc-home-wall">
+            <div className={`mc-home-wall${wallIntro ? ' mc-home-wall--initial' : ''}`} ref={wallRef}>
               {entries.map((entry) => {
                 const pinned = Boolean(pins[`${entry.type}-${entry.item.id}`])
                 const active = (entry.type === 'session' && isActiveTask(entry.item))
@@ -1842,6 +1939,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
                   || (entry.type === PACK_TYPE && Number(entry.item.active_count) > 0)
                 return (
                   <div className={`mc-home-cell${pinned ? ' is-pinned' : ''}${pinned && pinFlash === `${entry.type}-${entry.item.id}` ? ' is-pinning' : ''}${active ? ' is-active' : ''}`}
+                    data-flip-id={entryKey(entry)}
                     data-active={active ? 'true' : undefined}
                     data-batch-id={entry.type === 'batch' ? entry.item.id : undefined}
                     data-note-id={entry.type === 'note' ? entry.item.id : undefined}
@@ -1865,23 +1963,23 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
       )}
       <div className="mc-home-dock" role="toolbar" aria-label="摘录墙视图">
         <div className="mc-home-seg" role="tablist" aria-label="展示方式">
-          <button type="button" role="tab" aria-selected={mode === 'feed'} data-active={mode === 'feed'} onClick={() => setMode('feed')}>信息流</button>
-          <button type="button" role="tab" aria-selected={mode === 'scatter'} data-active={mode === 'scatter'} onClick={() => setMode('scatter')}>散落</button>
+          <button type="button" role="tab" aria-selected={effectiveMode === 'feed'} data-active={effectiveMode === 'feed'} onClick={() => withViewTransition(() => setMode('feed'))}>信息流</button>
+          <button type="button" role="tab" aria-selected={effectiveMode === 'scatter'} data-active={effectiveMode === 'scatter'} onClick={() => withViewTransition(() => setMode('scatter'))}>散落</button>
         </div>
         <span className="mc-home-dock-sep" />
         <div className="mc-home-chips" role="tablist" aria-label="筛选">
           <button type="button" role="tab" aria-selected={kind === 'all'} data-active={kind === 'all'}
-            onClick={() => setKind('all')}>全部</button>
+            onClick={() => pickKind('all')}>全部</button>
           <span className="mc-home-chip-sep" aria-hidden="true" />
           {RECORD_FILTERS.map((filter) => (
-            <FilterChip key={filter.id} filter={filter} kind={kind} count={dockCounts[filter.id]} onPick={setKind} />
+            <FilterChip key={filter.id} filter={filter} kind={kind} count={dockCounts[filter.id]} onPick={pickKind} />
           ))}
           <span className="mc-home-chip-sep" aria-hidden="true" />
           {CARD_FILTERS.map((filter) => (
-            <FilterChip key={filter.id} filter={filter} kind={kind} count={dockCounts[filter.id]} onPick={setKind} />
+            <FilterChip key={filter.id} filter={filter} kind={kind} count={dockCounts[filter.id]} onPick={pickKind} />
           ))}
           {kind === 'active' ? (
-            <button type="button" role="tab" aria-selected data-active onClick={() => setKind('all')}>
+            <button type="button" role="tab" aria-selected data-active onClick={() => pickKind('all')}>
               进行中 <b className="mc-home-chip-count">{dockCounts.active ?? 0}</b>
             </button>
           ) : null}
@@ -1921,12 +2019,10 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
           <button type="button" className="mc-clip-suggest-skip" onClick={clipboard.dismissBatch}>忽略</button>
         </div>
       ) : null}
-      {packUndo ? (
-        <div className="mc-pack-undo" role="status">
-          <span>{packUndo.label}</span>
-          <button type="button" onClick={runPackUndo}>撤销</button>
-        </div>
-      ) : null}
+      <Presence open={Boolean(packUndo)}>
+        {packUndo ? <PackUndoBar key={packUndo.id} undo={packUndo} onUndo={runPackUndo} /> : null}
+      </Presence>
+      <Presence open={Boolean(noteEditor)}>
       {noteEditor ? (
         <NoteEditor
           key={noteEditor.note?.id || 'note'}
@@ -1940,8 +2036,10 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
           onSave={saveNoteEditor}
         />
       ) : null}
+      </Presence>
       <ContextMenu menu={menu} onClose={closeMenu} />
 
+      <Presence open={Boolean(openPack)}>
       {openPack ? (
         <PackOverlay pack={openPack} t={t}
           busy={packBusy}
@@ -1959,7 +2057,9 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
           onRename={(title) => renamePackById(openPack, title)}
           onReorder={(members) => reorderPackRows(openPack, members)} />
       ) : null}
+      </Presence>
 
+      <Presence open={Boolean(openBatch)}>
       {openBatch ? (
         <BatchOverlay batch={openBatch} t={t}
           initialAppending={batchAppend}
@@ -1970,7 +2070,9 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
           onDeleteAll={askDeleteBatch}
           onOpenRecord={(member) => { setOpenBatchId(''); setBatchAppend(false); onOpenRecord(member) }} />
       ) : null}
+      </Presence>
 
+      <Presence open={Boolean(confirm)}>
       {confirm ? (
         <ConfirmDialog
           open
@@ -1986,6 +2088,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
           }}
         />
       ) : null}
+      </Presence>
     </div>
   )
 }

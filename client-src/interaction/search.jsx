@@ -15,11 +15,13 @@ function SearchGlyph() {
 
 export function SearchSurface({
   open, onOpenChange, label = '搜索', placeholder = '搜索…', query, onQueryChange,
+  onCompositionChange,
   scopes = [], scope = 'all', onScopeChange, groups = [], onSelect, renderItem,
   emptyTitle = '没有匹配结果', emptyHint = '', initialFocusRef, className = '', footerNote, statusText
 }) {
   const fallbackRef = React.useRef(null)
   const inputRef = initialFocusRef || fallbackRef
+  const scopeRefs = React.useRef([])
   const count = React.useMemo(
     () => groups.reduce((sum, group) => sum + (group.items?.length || 0), 0),
     [groups]
@@ -48,6 +50,8 @@ export function SearchSurface({
             className="mc-ui-search-input"
             value={query}
             onValueChange={onQueryChange}
+            onCompositionStart={() => onCompositionChange?.(true)}
+            onCompositionEnd={() => onCompositionChange?.(false)}
             placeholder={placeholder}
             aria-label={label}
           />
@@ -55,12 +59,28 @@ export function SearchSurface({
         </div>
         {scopes.length ? (
           <div className="mc-ui-search-filters" role="group" aria-label="搜索范围">
-            {scopes.map((item) => (
+            {scopes.map((item, index) => (
               <button
                 key={item.id}
                 type="button"
+                ref={(node) => { scopeRefs.current[index] = node }}
                 className="mc-ui-chip"
                 data-active={scope === item.id}
+                aria-pressed={scope === item.id}
+                tabIndex={scope === item.id ? 0 : -1}
+                onKeyDown={(event) => {
+                  const keys = ['ArrowRight', 'ArrowLeft', 'Home', 'End']
+                  if (!keys.includes(event.key)) return
+                  event.preventDefault()
+                  let next = index
+                  if (event.key === 'ArrowRight') next = (index + 1) % scopes.length
+                  else if (event.key === 'ArrowLeft') next = (index - 1 + scopes.length) % scopes.length
+                  else if (event.key === 'Home') next = 0
+                  else next = scopes.length - 1
+                  const target = scopes[next]
+                  onScopeChange?.(target.id)
+                  scopeRefs.current[next]?.focus()
+                }}
                 onClick={() => {
                   onScopeChange?.(item.id)
                   requestAnimationFrame(() => inputRef.current?.focus())

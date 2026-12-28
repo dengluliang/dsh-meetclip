@@ -35,3 +35,32 @@ export function useReducedMotion() {
   }, [])
   return reduced
 }
+
+
+/**
+ * Cross-fade a discrete state change with the browser's View Transitions
+ * API. The update callback only performs the React state writes; the promise
+ * gives React time to commit before the new snapshot is taken. Browsers
+ * without the API (or users asking for reduced motion) apply the change
+ * synchronously, exactly as before.
+ */
+export function withViewTransition(update) {
+  if (typeof document === 'undefined' || typeof document.startViewTransition !== 'function' || prefersReducedMotion() || document.hidden) {
+    update()
+    return
+  }
+  try {
+    const transition = document.startViewTransition(async () => {
+      update()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    // Chrome rejects ready/finished when the document hides or a newer
+    // transition supersedes this one; that must never become an unhandled
+    // rejection (the state update itself still happened in the callback).
+    transition?.ready?.catch?.(() => {})
+    transition?.updateCallbackDone?.catch?.(() => {})
+    transition?.finished?.catch?.(() => {})
+  } catch {
+    update()
+  }
+}

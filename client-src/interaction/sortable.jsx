@@ -7,6 +7,8 @@ import {
   verticalListSortingStrategy
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
+import { useShortcut } from './shortcuts.js'
+import { MOTION } from './motion.js'
 
 function GripIcon() {
   return (
@@ -24,7 +26,7 @@ function SortableRow({ item, id, label, index, total, renderItem, reduced, disab
   } = useSortable({
     id,
     disabled,
-    transition: reduced ? null : { duration: 220, easing: 'cubic-bezier(0.2, 0, 0, 1)' }
+    transition: reduced ? null : { duration: MOTION.base * 1000, easing: 'cubic-bezier(0.2, 0, 0, 1)' }
   })
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -55,6 +57,20 @@ export function SortableStack({
   layout = 'list', className = '', disabled = false, onDragStart, onDragEnd, onDragCancel
 }) {
   const ids = items.map(getId)
+  // Pointer drags have no built-in Escape handling in dnd-kit (only the
+  // keyboard sensor listens for cancel). Remounting the DndContext tears the
+  // drag down without committing an order; the parent dialog stays open.
+  const [dragSession, setDragSession] = React.useState(0)
+  const dragRef = React.useRef({ active: false, pointer: false, event: null })
+  useShortcut((event) => {
+    if (event.key !== 'Escape' || !dragRef.current.active || !dragRef.current.pointer) return false
+    event.preventDefault()
+    const cancelledEvent = dragRef.current.event || {}
+    dragRef.current = { active: false, pointer: false, event: null }
+    setDragSession((value) => value + 1)
+    onDragCancel?.(cancelledEvent)
+    return true
+  }, { order: 30 })
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
@@ -81,14 +97,23 @@ export function SortableStack({
 
   return (
     <DndContext
+      key={dragSession}
       sensors={disabled ? [] : sensors}
       collisionDetection={closestCenter}
       accessibility={{
         announcements,
         screenReaderInstructions: { draggable: '按空格键拾起，用方向键移动，按空格键放下，按 Esc 取消。' }
       }}
-      onDragStart={({ active }) => onDragStart?.(active)}
+      onDragStart={(event) => {
+        dragRef.current = {
+          active: true,
+          pointer: event.activatorEvent?.type !== 'keydown',
+          event
+        }
+        onDragStart?.(event.active)
+      }}
       onDragEnd={(event) => {
+        dragRef.current = { active: false, pointer: false, event: null }
         onDragEnd?.(event)
         const { active, over } = event
         if (!over || active.id === over.id) return
@@ -97,7 +122,10 @@ export function SortableStack({
         if (oldIndex < 0 || newIndex < 0) return
         onReorder(arrayMove(items, oldIndex, newIndex))
       }}
-      onDragCancel={(event) => onDragCancel?.(event)}
+      onDragCancel={(event) => {
+        dragRef.current = { active: false, pointer: false, event: null }
+        onDragCancel?.(event)
+      }}
     >
       <SortableContext items={ids} strategy={layout === 'grid' ? rectSortingStrategy : verticalListSortingStrategy}>
         <ul className={`mc-ui-sortable mc-ui-sortable--${layout}${className ? ` ${className}` : ''}`} aria-label={ariaLabel}>

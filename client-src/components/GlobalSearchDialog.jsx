@@ -9,6 +9,9 @@ export function GlobalSearchDialog({ t, onClose, onOpenResult, initialQuery = ''
   const [data, setData] = React.useState(null)
   const [loading, setLoading] = React.useState(false)
   const [error, setError] = React.useState('')
+  const [limit, setLimit] = React.useState(50)
+  const composingRef = React.useRef(false)
+  const [compositionEpoch, setCompositionEpoch] = React.useState(0)
   const inputRef = React.useRef(null)
 
   React.useEffect(() => {
@@ -21,35 +24,59 @@ export function GlobalSearchDialog({ t, onClose, onOpenResult, initialQuery = ''
   }, [initialQuery])
 
   React.useEffect(() => {
+    setLimit(50)
+  }, [query, scope])
+
+  React.useEffect(() => {
     const value = query.trim()
-    if (!value) { setData(null); return undefined }
+    if (!value) {
+      setData(null); setError(''); setLoading(false)
+      return undefined
+    }
+    // A new query must never leave the previous rows clickable while the
+    // next request is debouncing or in flight.
+    setData(null)
+    setError('')
+    if (composingRef.current) { setLoading(false); return undefined }
     let cancelled = false
+    setLoading(true)
     const timer = setTimeout(async () => {
-      setLoading(true)
-      setError('')
       try {
-        const result = await globalSearch(value, scope === 'all' ? 'all' : scope, 0, 50)
+        const result = await globalSearch(value, scope === 'all' ? 'all' : scope, 0, limit)
         if (!cancelled) {
           setData(result)
+          setLoading(false)
         }
       } catch (failure) {
-        if (!cancelled) setError(failure?.message || String(failure))
-      } finally {
-        if (!cancelled) setLoading(false)
+        if (!cancelled) {
+          setError(failure?.message || String(failure))
+          setLoading(false)
+        }
       }
     }, 260)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [query, scope])
+  }, [query, scope, limit, compositionEpoch])
 
-  const results = (data?.results || []).filter((result) => result.kind !== 'calendar')
+  const allResults = data?.results || []
+  const results = allResults.filter((result) => result.kind !== 'calendar')
   const counts = data?.counts || {}
+  // Calendar rows are intentionally not navigable from this dialog; the
+  // server still counts them, so the displayed total subtracts that count.
+  const visibleTotal = data ? Math.max(results.length, (Number(data.total) || 0) - (Number(counts.calendar) || 0)) : 0
   const groups = results.length ? [{
     id: 'results',
     items: results.map((result) => ({ ...result, id: `${result.kind}-${result.id}` }))
   }] : []
+  if (data?.has_more) {
+    groups.push({
+      id: 'more',
+      label: '更多',
+      items: [{ id: '__more', kind: 'more', title: '加载更多结果' }]
+    })
+  }
   const scopes = SEARCH_SCOPES.map((item) => ({
     id: item.id,
-    label: `${item.label}${counts[item.id] ? ` ${counts[item.id]}` : ''}`
+    label: `${item.label}${visibleCount(item.id, counts) ? ` ${visibleCount(item.id, counts)}` : ''}`
   }))
   const trimmed = query.trim()
   const emptyTitle = !trimmed ? '输入关键词开始搜索'
@@ -59,8 +86,12 @@ export function GlobalSearchDialog({ t, onClose, onOpenResult, initialQuery = ''
   const emptyHint = error ? error : (!trimmed ? '搜索记录、转写与笔记' : '')
 
   function open(result) {
-    onOpenResult(result)
-    onClose()
+    if (result?.id === '__more') {
+      setLimit((value) => value + 50)
+      return
+    }
+    const handled = onOpenResult?.(result)
+    if (handled !== false) onClose()
   }
 
   return (
@@ -71,6 +102,10 @@ export function GlobalSearchDialog({ t, onClose, onOpenResult, initialQuery = ''
       placeholder="搜索记录、转写与笔记"
       query={query}
       onQueryChange={setQuery}
+      onCompositionChange={(composing) => {
+        composingRef.current = composing
+        if (!composing) setCompositionEpoch((value) => value + 1)
+      }}
       scopes={scopes}
       scope={scope}
       onScopeChange={setScope}
@@ -78,10 +113,13 @@ export function GlobalSearchDialog({ t, onClose, onOpenResult, initialQuery = ''
       initialFocusRef={inputRef}
       emptyTitle={emptyTitle}
       emptyHint={emptyHint}
-      statusText={data ? `${data.total} 条结果` : '输入关键词开始搜索'}
+      statusText={data ? `${visibleTotal} 条结果${data.has_more ? '（还有更多）' : ''}` : loading ? '正在搜索…' : '输入关键词开始搜索'}
       footerNote={error ? `搜索失败：${error}` : loading ? '正在搜索…' : '↑↓ 选择 · Enter 打开 · Esc 关闭'}
       onSelect={(item) => open(item)}
       renderItem={(item) => (
+        item.kind === 'more' ? (
+          <span className="mc-ui-search-more">加载更多结果</span>
+        ) : (
         <>
           <span className="mc-ui-search-kind">{scopeLabel(item.kind)}</span>
           <span className="mc-ui-search-main">
@@ -93,9 +131,16 @@ export function GlobalSearchDialog({ t, onClose, onOpenResult, initialQuery = ''
             <span>{item.field_label || item.field}{item.match_count > 1 ? ` · ${item.match_count}` : ''}</span>
           </span>
         </>
+        )
       )}
     />
   )
+}
+
+function visibleCount(id, counts) {
+  const total = Number(counts[id]) || 0
+  if (id !== 'all') return total
+  return Math.max(0, total - (Number(counts.calendar) || 0))
 }
 
 function scopeLabel(id) {

@@ -167,3 +167,9 @@
 }
 .mc-lib-modal-title { flex: 1 1 auto; font-size: var(--mc-fs-md); font-weight: 600; }
 .mc-lib-modal > .mc-lib-panel { padding: var(--mc-sp-3) var(--mc-sp-4) var(--mc-sp-4); overflow: auto; }
+
+/* 资料空间行新增/刷新入场 */
+.mc-lib-row, .mc-lib-card { animation: mc-lib-fade-in .18s cubic-bezier(.22,.82,.24,1) both; }
+@keyframes mc-lib-fade-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: translateY(0); } }
+.mc-lib-tool, .mc-lib-trigger, .mc-lib-hint button { transition: background-color .14s ease, color .14s ease, transform .1s ease; }
+.mc-lib-tool:not(:disabled):active, .mc-lib-trigger:not(:disabled):active, .mc-lib-hint button:active { transform: scale(.97); }

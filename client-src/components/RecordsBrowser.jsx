@@ -10,8 +10,11 @@ import {
 import { SessionDetail } from './SessionDetail.jsx'
 import { ContextMenuOverlay as ContextMenu, useContextMenu } from '../interaction/menu.jsx'
 import { ConfirmDialog } from '../interaction/dialog.jsx'
+import { Presence } from '../interaction/presence.jsx'
 import { useShortcut } from '../interaction/shortcuts.js'
 import { notify } from '../interaction/runtime.js'
+import { prefetchSessionDetail } from '../lib/session-detail-cache.js'
+import { prefersReducedMotion } from '../interaction/motion.js'
 
 const FILTERS = ['all', 'live', 'link_video', 'meeting']
 
@@ -109,7 +112,7 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
     const timer = setTimeout(() => {
       const node = listRef.current?.querySelector?.('.mc-item[data-active="true"]')
       if (node && typeof node.scrollIntoView === 'function') {
-        node.scrollIntoView({ block: 'nearest' })
+        node.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
         revealRef.current = ''
       }
     }, 80)
@@ -351,7 +354,9 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
       event.preventDefault()
       copyInfo(chosen)
       return true
-    } else if (event.key === 'Enter') {
+    } else if (event.key === 'F2') {
+      // Enter/Space stay native button semantics (select the row). F2 is the
+      // explicit rename shortcut, matching desktop file managers.
       if (chosen.length !== 1) return false
       event.preventDefault()
       startRename(chosen[0])
@@ -406,12 +411,19 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
           </div>
         </div>
 
-        <div className="mc-list" role="list" ref={listRef}>
+        <div className="mc-list" role="group" aria-label="记录列表" ref={listRef}>
           {loading && sessions.length === 0 ? (
             <div className="mc-list-placeholder">{t('list.loading')}</div>
           ) : null}
 
-          {!loading && filtered.length === 0 ? (
+          {!loading && error && sessions.length === 0 ? (
+            <div className="mc-list-placeholder" role="alert">
+              <strong>记录列表加载失败</strong>
+              <span>{error}</span>
+              <button type="button" className="mc-button mc-button-small" onClick={() => refreshRecords({ quiet: false })}>重试</button>
+            </div>
+          ) : null}
+          {!loading && !error && filtered.length === 0 ? (
             <div className="mc-list-placeholder">
               <strong>{sessions.length === 0 ? t('list.empty') : t('list.noMatch')}</strong>
               <span>{sessions.length === 0 ? t('list.emptyHint') : ''}</span>
@@ -445,6 +457,7 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
                     onRenameChange={setRenameDraft}
                     onRenameCommit={() => commitRename(session)}
                     onRenameCancel={() => setRenamingId('')}
+                    onPrefetch={() => prefetchSessionDetail(session.id)}
                   />
                 )
               })}
@@ -507,6 +520,7 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
 
       <ContextMenu menu={menu} onClose={closeMenu} />
 
+      <Presence open={Boolean(confirm)}>
       {confirm ? (
         <ConfirmDialog
           open
@@ -522,6 +536,7 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
           }}
         />
       ) : null}
+      </Presence>
 
     </div>
   )
@@ -529,7 +544,7 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
 
 function SessionRow({
   session, active, multi, renaming, renameDraft, t,
-  onSelect, onContextMenu, onRenameChange, onRenameCommit, onRenameCancel
+  onSelect, onContextMenu, onRenameChange, onRenameCommit, onRenameCancel, onPrefetch
 }) {
   const info = kindInfo(session.kind)
   const queued = session.queue_position
@@ -583,12 +598,15 @@ function SessionRow({
   return (
     <button
       type="button"
-      role="listitem"
       className="mc-item"
       data-active={active}
       data-multi={multi}
+      aria-pressed={multi}
+      aria-current={active ? 'true' : undefined}
       onClick={onSelect}
       onContextMenu={onContextMenu}
+      onMouseEnter={onPrefetch}
+      onFocus={onPrefetch}
       title={session.title}
     >
       <span className={`mc-kind-dot mc-kind-${info.tone}`} aria-hidden="true" />

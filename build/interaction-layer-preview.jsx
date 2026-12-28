@@ -5,7 +5,7 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import interactionCss from '../client-src/interaction/interaction.css'
 import {
-  ConfirmDialog, ContextMenuArea, ContextMenuOverlay, Dialog, Menu, Popover, Tooltip, notify, useContextMenu
+  ConfirmDialog, ContextMenuArea, ContextMenuOverlay, Dialog, Menu, Popover, Tooltip, TooltipProvider, notify, useContextMenu
 } from '../client-src/interaction/index.jsx'
 import { SortableStack } from '../client-src/interaction/sortable.jsx'
 import { InteractionHost } from '../client-src/interaction/host.jsx'
@@ -123,7 +123,9 @@ function Fixture() {
             <button type="button" id="popover-close" className="demo-button" onClick={() => setPopoverOpen(false)}>完成</button>
           </div>
         </Popover>
-        <Tooltip content="这是统一提示"><button type="button" id="tooltip-trigger" className="demo-button">?</button></Tooltip>
+        <TooltipProvider>
+          <Tooltip content="这是统一提示"><button type="button" id="tooltip-trigger" className="demo-button">?</button></Tooltip>
+        </TooltipProvider>
       </div>
       <div className="row">
         <ContextMenuArea items={contextItems}>

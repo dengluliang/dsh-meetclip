@@ -10,10 +10,25 @@ let listening = false
 let listeningWindow = null
 
 function dispatch(event) {
+  // Floating layers own Escape first. Radix and Floating UI close the top
+  // layer from their document listener; a business shortcut (inline capture,
+  // card drag, ...) running in the same keydown must not also close.
+  // Escape is special: a menu that is only playing its exit animation may
+  // still preventDefault on the way out; the open-layer guard below decides.
+  if (event.defaultPrevented && event.key !== 'Escape') return
+  if (event.key === 'Escape' && hasOpenFloatingLayer(event.target)) return
   const ordered = [...entries.values()].sort((a, b) => b.order - a.order)
   for (const entry of ordered) {
     if (entry.handler(event) === true) return
   }
+}
+
+function hasOpenFloatingLayer(target) {
+  const doc = target?.ownerDocument || (typeof document !== 'undefined' ? document : null)
+  if (!doc?.querySelector) return false
+  return Boolean(doc.querySelector(
+    '.mc-ui-dialog[data-state="open"], .mc-ui-menu[data-state="open"], .mc-ui-popover[data-state="open"]'
+  ))
 }
 
 function syncListener() {

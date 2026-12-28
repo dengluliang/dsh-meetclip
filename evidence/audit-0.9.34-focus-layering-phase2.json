@@ -1,0 +1,53 @@
+{
+  "menuDialogCloseFocus": {
+    "triggerFocusedBefore": {
+      "tag": "DIV",
+      "id": "radix-_r_1_",
+      "cls": "mc-ui-menu ",
+      "text": "打开弹窗发一条通知删除（演示）"
+    },
+    "focusInDialog": {
+      "tag": "INPUT",
+      "id": "dialog-input",
+      "cls": "",
+      "text": ""
+    },
+    "afterClose": {
+      "tag": "BUTTON",
+      "id": "open-menu",
+      "cls": "demo-button",
+      "text": "打开菜单"
+    },
+    "leftoverMenus": []
+  },
+  "contextMenuCloseFocus": {
+    "before": {
+      "tag": "DIV",
+      "id": "legacy-ctx-area",
+      "cls": "",
+      "text": "右键（坐标菜单）"
+    },
+    "inMenu": {
+      "tag": "DIV",
+      "id": "",
+      "cls": "mc-ui-menu",
+      "text": "旧式菜单项从坐标打开危险项（演示）"
+    },
+    "afterClose": {
+      "tag": "BODY",
+      "id": "",
+      "cls": "",
+      "text": "交互层验收夹具真实组件 / 真实焦点 / 真实键盘。仅用于 Phase 1 的自"
+    }
+  },
+  "inlineCapturePlusContextMenuEsc": {
+    "before": {
+      "menu": 1,
+      "inline": 1
+    },
+    "afterOneEsc": {
+      "menu": 0,
+      "inline": 0
+    }
+  }
+}

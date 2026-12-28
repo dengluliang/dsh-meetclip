@@ -2,6 +2,7 @@ import {
   aiStatus as fetchAIStatus, checkAI, generateMinutes, getMinutes, getMinutesInteractions,
   minutesMarkdown, saveMinutesInteractions, syncMinutesNotes
 } from '../lib/api.js'
+import { withViewTransition } from '../interaction/motion.js'
 import { Markdown } from '../lib/markdown.jsx'
 import { MeetClipIcon } from './Icon.jsx'
 import { ContextMenuOverlay as ContextMenu, useContextMenu } from '../interaction/menu.jsx'
@@ -17,16 +18,18 @@ const DRAFT_PREFIX = 'meetclip.draft.'
 const VIEW_KEY = 'meetclip.minutes.view'
 
 function copyText(text) {
-  if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text).catch(() => {})
+  if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text)
   try {
     const area = document.createElement('textarea')
     area.value = text
     document.body.appendChild(area)
     area.select()
-    document.execCommand('copy')
+    const ok = document.execCommand('copy')
     document.body.removeChild(area)
-  } catch {}
-  return Promise.resolve()
+    return ok ? Promise.resolve() : Promise.reject(new Error('复制失败'))
+  } catch (failure) {
+    return Promise.reject(failure)
+  }
 }
 
 function visibleWords(text) {
@@ -116,6 +119,7 @@ export function MinutesNotesPanel({
     try { return localStorage.getItem(VIEW_KEY) || '' } catch { return '' }
   })
   const [selectionText, setSelectionText] = React.useState('')
+  const [activeFormat, setActiveFormat] = React.useState({ bold: false, italic: false, strike: false })
   // 用户互动（勾选待办 / 高亮）独立于 AI 纪要保存；native 只是渲染数据。
   const [interactions, setInteractions] = React.useState(() => ({ todos: {}, highlights: [] }))
   const { menu, open: openMenu, close: closeMenu } = useContextMenu()
@@ -126,6 +130,8 @@ export function MinutesNotesPanel({
   const versionRef = React.useRef(baseVersion)
   const dirtyRef = React.useRef(initial.restored)
   const savingRef = React.useRef(false)
+  const pendingSaveRef = React.useRef(false)
+  const savePromiseRef = React.useRef(Promise.resolve(true))
   const syncBusyRef = React.useRef(false)
   const refreshRef = React.useRef(onRefreshDetail)
   const interactionsRef = React.useRef(interactions)
@@ -189,6 +195,21 @@ export function MinutesNotesPanel({
   const words = visibleWords(text)
   const userNotes = stripMinutesBlock(text)
   const mode = viewPref === 'source' || !native ? 'source' : 'structured'
+  const bodyRef = React.useRef(null)
+  const scrollByView = React.useRef({})
+  const viewKey = `${mode}:${preview ? 'preview' : 'edit'}`
+  const prevViewKeyRef = React.useRef(viewKey)
+  React.useLayoutEffect(() => {
+    if (prevViewKeyRef.current === viewKey) return
+    prevViewKeyRef.current = viewKey
+    const host = bodyRef.current
+    if (host) host.scrollTop = scrollByView.current[viewKey] || 0
+  }, [viewKey])
+  function switchView(update) {
+    const host = bodyRef.current
+    if (host) scrollByView.current[viewKey] = host.scrollTop
+    withViewTransition(update)
+  }
 
   function persistDraft(value) {
     try {
@@ -202,33 +223,64 @@ export function MinutesNotesPanel({
   }
 
   async function save(force = false) {
-    if (savingRef.current) return
-    if (!force && !dirtyRef.current) return
+    if (savingRef.current) {
+      // Never drop edits typed while a save is in flight: remember that a
+      // trailing save is needed and hand the caller the running promise.
+      if (force || dirtyRef.current) pendingSaveRef.current = true
+      return savePromiseRef.current
+    }
+    if (!force && !dirtyRef.current) return true
     savingRef.current = true
     setStatus('saving')
     setError('')
-    try {
-      const result = await saveNotes(textRef.current, versionRef.current)
-      const nextVersion = result?.version ?? result?.notes_version ?? versionRef.current + 1
-      setBaseVersion(nextVersion)
-      versionRef.current = nextVersion
-      onVersion?.(nextVersion)
-      dirtyRef.current = false
-      setStatus('saved')
-      setConflict(false)
-      clearDraft()
-      refreshRef.current?.()
-    } catch (failure) {
-      if (failure?.status === 409) {
-        setStatus('conflict')
-        setConflict(true)
-      } else {
-        setStatus('error')
-        setError(failure?.message || String(failure))
+    const value = textRef.current
+    const baseVersion = versionRef.current
+    const run = (async () => {
+      let savedOk = false
+      try {
+        const result = await saveNotes(value, baseVersion)
+        const nextVersion = result?.version ?? result?.notes_version ?? baseVersion + 1
+        setBaseVersion(nextVersion)
+        versionRef.current = nextVersion
+        onVersion?.(nextVersion)
+        setConflict(false)
+        savedOk = true
+        if (textRef.current === value) {
+          dirtyRef.current = false
+          setStatus('saved')
+          clearDraft()
+          refreshRef.current?.()
+        } else {
+          // Newer text arrived during the request; keep it dirty and clear
+          // only the draft/base for what was actually persisted.
+          dirtyRef.current = true
+          pendingSaveRef.current = true
+          setStatus('dirty')
+          persistDraft(textRef.current)
+        }
+      } catch (failure) {
+        if (failure?.status === 409) {
+          setStatus('conflict')
+          setConflict(true)
+        } else {
+          setStatus('error')
+          setError(failure?.message || String(failure))
+        }
+        if (textRef.current !== value) persistDraft(textRef.current)
+      } finally {
+        savingRef.current = false
+        if (savedOk && pendingSaveRef.current && dirtyRef.current) {
+          pendingSaveRef.current = false
+          if (timerRef.current) clearTimeout(timerRef.current)
+          timerRef.current = setTimeout(() => { timerRef.current = null; save(true) }, 0)
+        } else {
+          pendingSaveRef.current = false
+        }
       }
-    } finally {
-      savingRef.current = false
-    }
+      return savedOk && !dirtyRef.current
+    })()
+    savePromiseRef.current = run
+    return run
   }
 
   function change(value) {
@@ -551,12 +603,12 @@ export function MinutesNotesPanel({
   }
 
   function enterEdit() {
-    setPreview(false)
+    switchView(() => setPreview(false))
   }
 
   function exitEdit() {
     if (dirtyRef.current) save(true)
-    setPreview(true)
+    switchView(() => setPreview(true))
   }
 
   function onPaperClick(event) {
@@ -585,10 +637,19 @@ export function MinutesNotesPanel({
   }
 
   async function flushSave() {
-    if (!dirtyRef.current) return true
-    if (savingRef.current) return true
-    await save(true)
-    return !dirtyRef.current
+    // Wait for the in-flight request and any trailing autosave it queued.
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      if (savingRef.current) {
+        await savePromiseRef.current
+        continue
+      }
+      if (dirtyRef.current) {
+        await save(true)
+        continue
+      }
+      return true
+    }
+    return !dirtyRef.current && !savingRef.current
   }
 
   async function regenerate() {
@@ -629,6 +690,22 @@ export function MinutesNotesPanel({
     }
   }
 
+  function readActiveFormat() {
+    const area = textareaRef.current
+    if (!area) return
+    const start = area.selectionStart
+    const end = area.selectionEnd
+    const before2 = text.slice(Math.max(0, start - 2), start)
+    const after2 = text.slice(end, end + 2)
+    const bold = before2.endsWith('**') && after2.startsWith('**') && !before2.endsWith('***')
+    const italic = !bold && before2.slice(-1) === '*' && after2.startsWith('*') && !before2.endsWith('**')
+    const strike = before2.endsWith('~~') && after2.startsWith('~~')
+    setActiveFormat((current) => (
+      current.bold === bold && current.italic === italic && current.strike === strike
+        ? current : { bold, italic, strike }
+    ))
+  }
+
   function wrap(before, after = before, placeholder = '') {
     const area = textareaRef.current
     if (!area) return
@@ -640,6 +717,7 @@ export function MinutesNotesPanel({
     requestAnimationFrame(() => {
       area.focus()
       area.setSelectionRange(start + before.length, start + before.length + selected.length)
+      readActiveFormat()
     })
   }
 
@@ -727,9 +805,9 @@ export function MinutesNotesPanel({
         <option value="2">标题 2</option>
         <option value="3">标题 3</option>
       </select>
-      <button type="button" className="mc-md-tool" onClick={() => wrap('**', '**', '重点')} title="加粗（⌘B）"><strong>B</strong></button>
-      <button type="button" className="mc-md-tool" onClick={() => wrap('*', '*', '斜体')} title="斜体（⌘I）"><em>I</em></button>
-      <button type="button" className="mc-md-tool" onClick={() => wrap('~~', '~~', '删除')} title="删除线"><s>S</s></button>
+      <button type="button" className="mc-md-tool" aria-pressed={activeFormat.bold} onClick={() => wrap('**', '**', '重点')} title="加粗（⌘B）"><strong>B</strong></button>
+      <button type="button" className="mc-md-tool" aria-pressed={activeFormat.italic} onClick={() => wrap('*', '*', '斜体')} title="斜体（⌘I）"><em>I</em></button>
+      <button type="button" className="mc-md-tool" aria-pressed={activeFormat.strike} onClick={() => wrap('~~', '~~', '删除')} title="删除线"><s>S</s></button>
       <button type="button" className="mc-md-tool" onClick={() => insert('- ')} title="项目列表">•</button>
       <button type="button" className="mc-md-tool" onClick={() => insert('1. ')} title="编号列表">1.</button>
       <button type="button" className="mc-md-tool" onClick={() => insert('- [ ] ')} title="待办列表">☐</button>
@@ -740,18 +818,20 @@ export function MinutesNotesPanel({
       <button type="button" className="mc-md-tool" onClick={() => insert('\n| 列 1 | 列 2 |\n| --- | --- |\n| 内容 | 内容 |\n')} title="表格">▦</button>
       <button type="button" className="mc-md-tool" onClick={() => insert('\n---\n')} title="分隔线">—</button>
       <button type="button" className="mc-md-tool" onClick={() => setFindOpen((value) => !value)} title="查找（⌘F）">⌕</button>
-      <button type="button" className="mc-md-tool" onClick={() => copyText(text)} title="复制全部笔记">⧉</button>
+      <button type="button" className="mc-md-tool" onClick={() => copyPlain(text)} title="复制全部笔记">⧉</button>
     </div>
   )
 
   function chooseView(next) {
-    setViewPref(next)
+    switchView(() => setViewPref(next))
     try { localStorage.setItem(VIEW_KEY, next) } catch {}
   }
 
   function editSource() {
-    chooseView('source')
-    setPreview(false)
+    switchView(() => {
+      setViewPref('source')
+      setPreview(false)
+    })
   }
 
   function trackSelection() {
@@ -767,10 +847,13 @@ export function MinutesNotesPanel({
   function copyPlain(value, label) {
     const textValue = String(value || '').trim()
     if (!textValue) return
-    copyText(textValue)
-    onToast?.(label
-      ? `${t('minutes.copiedSection') || '已复制'} · ${label}`
-      : (t('minutes.copied') || '已复制到剪贴板'))
+    copyText(textValue).then(() => {
+      onToast?.(label
+        ? `${t('minutes.copiedSection') || '已复制'} · ${label}`
+        : (t('minutes.copied') || '已复制到剪贴板'))
+    }).catch((failure) => {
+      onToast?.(failure?.message || '复制失败，请手动选择文本复制')
+    })
   }
 
   function copySelection() {
@@ -782,8 +865,11 @@ export function MinutesNotesPanel({
       onToast?.(t('minutes.selectFirst') || '先选中要复制的文字')
       return
     }
-    copyText(value)
-    onToast?.(t('minutes.copiedSelection') || '已复制选中的文字')
+    copyText(value).then(() => {
+      onToast?.(t('minutes.copiedSelection') || '已复制选中的文字')
+    }).catch((failure) => {
+      onToast?.(failure?.message || '复制失败，请手动选择文本复制')
+    })
   }
 
   async function copyAll() {
@@ -820,7 +906,7 @@ export function MinutesNotesPanel({
               <button type="button" data-active={mode === 'structured'}
                 onClick={() => chooseView('structured')}>{t('minutes.structured') || '结构化'}</button>
               <button type="button" data-active={mode === 'source'}
-                onClick={() => { chooseView('source'); setPreview(true) }}>{t('minutes.source') || '原文'}</button>
+                onClick={() => switchView(() => { setViewPref('source'); setPreview(true) })}>{t('minutes.source') || '原文'}</button>
             </div>
           ) : null}
           {mode === 'structured' ? (
@@ -864,7 +950,7 @@ export function MinutesNotesPanel({
         </div>
       </header>
 
-      <div className="mc-jottings-body">
+      <div className="mc-jottings-body" ref={bodyRef}>
         {hint ? (
           <div className="mc-jottings-hint-row">
             <p className="mc-jottings-hint">{hint}</p>
@@ -1004,7 +1090,10 @@ export function MinutesNotesPanel({
                 <input className="mc-input" autoFocus value={findQuery} placeholder="查找笔记"
                   onChange={(event) => setFindQuery(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter') { event.preventDefault(); jumpTo(findIndex + (event.shiftKey ? -1 : 1)) }
+                    if (event.key === 'Enter') {
+                      if (event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return
+                      event.preventDefault(); jumpTo(findIndex + (event.shiftKey ? -1 : 1))
+                    }
                     if (event.key === 'Escape') { event.preventDefault(); setFindOpen(false) }
                   }} />
                 <span className="mc-find-count">{findMatches.length ? `${findIndex + 1}/${findMatches.length}` : '0'}</span>
@@ -1015,6 +1104,7 @@ export function MinutesNotesPanel({
             ) : null}
             <textarea ref={textareaRef} className="mc-notes-area" value={text}
               onChange={(event) => change(event.target.value)}
+              onSelect={readActiveFormat} onKeyUp={readActiveFormat} onMouseUp={readActiveFormat}
               onBlur={() => { if (dirtyRef.current) save(true) }}
               onKeyDown={(event) => {
                 const modifier = event.metaKey || event.ctrlKey

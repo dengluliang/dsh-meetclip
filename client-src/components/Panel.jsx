@@ -4,7 +4,7 @@ import {
   subscribeLibraryHint, subscribeStatusSignal
 } from '../lib/status-bus.js'
 import { busyWorkText } from '../lib/libraries.js'
-import { clearFocus, focusRecord } from '../lib/records-bus.js'
+import { clearFocus, focusRecord, resetRecords } from '../lib/records-bus.js'
 import { LibraryPanel } from './libraries/LibraryPanel.jsx'
 import { RecordsBrowser } from './RecordsBrowser.jsx'
 import { NewCaptureDialog } from './NewCaptureDialog.jsx'
@@ -16,6 +16,7 @@ import { HelpDialog } from './HelpDialog.jsx'
 import { closeSettings, getSettingsRequest, subscribeSettings } from '../lib/settings-bus.js'
 import { notify } from '../interaction/runtime.js'
 import { Dialog } from '../interaction/dialog.jsx'
+import { Presence } from '../interaction/presence.jsx'
 import { useShortcut } from '../interaction/shortcuts.js'
 
 export function Panel({ t }) {
@@ -24,6 +25,11 @@ export function Panel({ t }) {
   const [loading, setLoading] = React.useState(true)
   const [revision, setRevision] = React.useState(0)
   const [view, setView] = React.useState('home')
+  const [visitedViews, setVisitedViews] = React.useState({ home: true, library: false })
+  const changeView = React.useCallback((next) => {
+    setVisitedViews((current) => (current[next] ? current : { ...current, [next]: true }))
+    setView(next)
+  }, [])
   const [newOpen, setNewOpen] = React.useState(false)
   const [newInitialUrl, setNewInitialUrl] = React.useState('')
   const [newInitialUrls, setNewInitialUrls] = React.useState(null)
@@ -118,6 +124,7 @@ export function Panel({ t }) {
       setLibraryTarget(null)
       setLibraryWork([])
       clearFocus()
+      resetRecords()
       setBatchFocus(null)
       setRevision((value) => value + 1)
       setHomeRevision((value) => value + 1)
@@ -145,6 +152,15 @@ export function Panel({ t }) {
     const idle = !active || active === document.body || active === document.documentElement
     const inside = root && active && root.contains(active)
     const typing = active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName || '')
+    // With the palette open, its input lives in a body portal; the global
+    // shortcut must still toggle it closed instead of typing into the query.
+    if (searchOpen && (idle || inside || active?.closest?.('.mc-ui-search-dialog'))) {
+      if (inside && typing) return false
+      event.preventDefault()
+      setSearchOpen(false)
+      setSearchQuery('')
+      return true
+    }
     if (!((idle || inside) && !(inside && typing))) return false
     event.preventDefault()
     setSearchQuery('')
@@ -162,7 +178,7 @@ export function Panel({ t }) {
   const openRecord = React.useCallback((record, time) => {
     const id = record && typeof record === 'object' ? record.id : record
     if (!id) return
-    setView('library')
+    changeView('library')
     focusRecord({
       id,
       title: (record && typeof record === 'object' && record.title) || '',
@@ -179,25 +195,26 @@ export function Panel({ t }) {
       setSearchOpen(false)
       setSearchQuery('')
       openExternal('url', target.url).catch((failure) => showNotice(failure?.message || '无法打开链接'))
-      return
+      return true
     }
     if (kind === 'pack' && target.pack_id) {
       setSearchOpen(false)
       setSearchQuery('')
-      setView('home')
+      changeView('home')
       setPackFocus({ id: target.pack_id, nonce: Date.now() })
-      return
+      return true
     }
     if (kind === 'note' && target.note_id) {
       setSearchOpen(false)
       setSearchQuery('')
-      setView('home')
+      changeView('home')
       setNoteFocus({ id: target.note_id, nonce: Date.now() })
-      return
+      return true
     }
     if (!target.session_id) {
+      // Keep the dialog (and the query) open so the user can pick something else.
       showNotice('无法定位该结果。')
-      return
+      return false
     }
     setSearchOpen(false)
     setSearchQuery('')
@@ -206,6 +223,7 @@ export function Panel({ t }) {
       title: result.title || result.name || '记录',
       kind: result.kind || ''
     }, typeof target.time === 'number' ? target.time : null)
+    return true
   }
 
   const handleCaptureCreated = React.useCallback((payload) => {
@@ -220,7 +238,7 @@ export function Panel({ t }) {
       return
     }
     if (payload && typeof payload === 'object' && payload.batch) {
-      setView('home')
+      changeView('home')
       setBatchFocus({ id: payload.batch.id, nonce: Date.now() })
       const summary = payload.summary || {}
       if (summary.added || summary.skipped || summary.failed) {
@@ -232,7 +250,7 @@ export function Panel({ t }) {
       return
     }
     if (payload && typeof payload === 'object' && Array.isArray(payload.ids)) {
-      setView('home')
+      changeView('home')
       const summary = payload.summary || {}
       const parts = [`已导入 ${payload.ids.length} 个文件`]
       if (payload.pack?.title) parts.push(`已收进「${payload.pack.title}」`)
@@ -265,7 +283,7 @@ export function Panel({ t }) {
       <TopBar
         t={t}
         view={view}
-        onView={(next) => { setView(next); clearFocus(); setBatchFocus(null) }}
+        onView={(next) => { changeView(next); clearFocus(); setBatchFocus(null) }}
         libraries={libraries}
         activeLibrary={activeLibrary}
         libraryBusy={libraryBusy}
@@ -339,7 +357,7 @@ export function Panel({ t }) {
               setForceSetup(false)
               setRevision((value) => value + 1)
               setHomeRevision((value) => value + 1)
-              setView('home')
+              changeView('home')
               load(false)
               if (payload?.start) {
                 setNewInitialUrl('')
@@ -351,7 +369,8 @@ export function Panel({ t }) {
         />
       ) : null}
 
-      {!error && data && !setupBlocked && !forceSetup && view === 'home' ? (
+      {!error && data && !setupBlocked && !forceSetup && visitedViews.home ? (
+        <div className="mc-view-slot" hidden={view !== 'home'}>
         <HomePage
           t={t}
           revision={homeRevision}
@@ -373,16 +392,21 @@ export function Panel({ t }) {
           library={activeLibrary}
           dataDir={data?.locations?.dataDirCanonical || data?.locations?.dataDir || data?.library?.dataDir || ''}
         />
+        </div>
       ) : null}
 
-      {!error && data && !setupBlocked && !forceSetup && view === 'library' ? (
+      {!error && data && !setupBlocked && !forceSetup && visitedViews.library ? (
+        <div className="mc-view-slot" hidden={view !== 'library'}>
         <RecordsBrowser
+          key={data?.library?.id || data?.library?.dataDir || data?.locations?.dataDir || 'default'}
           t={t}
           statusData={data}
           onStatusRefresh={() => setRevision((value) => value + 1)}
         />
+        </div>
       ) : null}
 
+      <Presence open={Boolean(libraryTarget)}>
       {libraryTarget ? (
         <Dialog open onOpenChange={(next) => {
           if (next || libraryBusy) return
@@ -404,7 +428,9 @@ export function Panel({ t }) {
           </div>
         </Dialog>
       ) : null}
+      </Presence>
 
+      <Presence open={Boolean(libraryManage)}>
       {libraryManage ? (
         <Dialog open onOpenChange={(next) => { if (!next) setLibraryManage(false) }} label="资料空间"
           className="mc-modal mc-lib-modal" closeOnOutside={false}>
@@ -427,7 +453,9 @@ export function Panel({ t }) {
           />
         </Dialog>
       ) : null}
+      </Presence>
 
+      <Presence open={Boolean(settingsRequest && !setupBlocked && !forceSetup)}>
       {settingsRequest && !setupBlocked && !forceSetup ? (
         <Dialog open onOpenChange={(next) => { if (!next) { closeSettings(); setSettingsRequest(null) } }}
           label="会摘设置" className="mc-modal mc-settings-dialog">
@@ -461,20 +489,24 @@ export function Panel({ t }) {
           />
         </Dialog>
       ) : null}
+      </Presence>
 
+      <Presence open={helpOpen}>
       {helpOpen ? (
         <HelpDialog
           onClose={() => setHelpOpen(false)}
           onStart={(kind) => {
             setHelpOpen(false)
-            setView('home')
+            changeView('home')
             setNewInitialUrl('')
             setNewInitialKind(kind)
             setNewOpen(true)
           }}
         />
       ) : null}
+      </Presence>
 
+      <Presence open={Boolean(!setupBlocked && !forceSetup && searchOpen)}>
       {!setupBlocked && !forceSetup && searchOpen ? (
         <GlobalSearchDialog
           t={t}
@@ -483,7 +515,9 @@ export function Panel({ t }) {
           onOpenResult={openSearchResult}
         />
       ) : null}
+      </Presence>
 
+      <Presence open={Boolean(!setupBlocked && !forceSetup && newOpen)}>
       {!setupBlocked && !forceSetup && newOpen ? (
         <NewCaptureDialog
           t={t}
@@ -506,6 +540,7 @@ export function Panel({ t }) {
           }}
         />
       ) : null}
+      </Presence>
     </div>
   )
 }

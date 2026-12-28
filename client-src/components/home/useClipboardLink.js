@@ -60,7 +60,14 @@ export function useClipboardLink({ enabled = true, paused = false, knownUrls = [
     // 弹层（采集、设置、确认框）打开时不打扰
     if (document.querySelector('.mc-ui-dialog')) return
     const active = document.activeElement
-    if (active && typeof active.closest === 'function' && active.closest(TYPING_SELECTOR)) return
+    if (active && typeof active.closest === 'function' && active.closest(TYPING_SELECTOR)) {
+      // Typing somewhere else means the old card suggestion is stale. Reset
+      // the last read so leaving the input re-classifies the same clipboard.
+      setLink(null)
+      setBatch(null)
+      lastTextRef.current = ''
+      return
+    }
 
     const api = clipboardApi()
     if (!api) return
@@ -91,7 +98,12 @@ export function useClipboardLink({ enabled = true, paused = false, knownUrls = [
       return
     }
     const hitBatch = classifyClipboardBatch(normalized, { isDone })
-    if (!hitBatch) return
+    if (!hitBatch) {
+      // Clipboard is now ordinary text (or a known link): drop the old offer.
+      setLink(null)
+      setBatch(null)
+      return
+    }
     setLink(null)
     setBatch(dismissedBatchRef.current.has(hitBatch.key) ? null : hitBatch)
   }, [enabled, paused])

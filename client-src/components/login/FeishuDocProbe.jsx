@@ -8,25 +8,51 @@ export function FeishuDocProbe({ compact = false, onLogin, onSuccess }) {
   const [busy, setBusy] = React.useState(false)
   const [result, setResult] = React.useState(null)
   const [error, setError] = React.useState(null)
+  const sequenceRef = React.useRef(0)
+  const abortRef = React.useRef(null)
+
+  React.useEffect(() => () => { abortRef.current?.abort() }, [])
+
+  function changeUrl(value) {
+    setUrl(value)
+    setResult(null)
+    setError(null)
+    if (abortRef.current) {
+      // Editing the link invalidates the in-flight probe and its old success.
+      sequenceRef.current += 1
+      abortRef.current.abort()
+      abortRef.current = null
+      setBusy(false)
+    }
+  }
 
   async function run() {
     const value = url.trim()
     if (!value) { setError({ message: '先粘贴一篇飞书文档链接' }); return }
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    const sequence = ++sequenceRef.current
     setBusy(true)
     setResult(null)
     setError(null)
     try {
-      const next = await previewFeishuDoc({ url: value })
+      const next = await previewFeishuDoc({ url: value, signal: controller.signal })
+      if (sequence !== sequenceRef.current) return
       setResult(next)
       onSuccess?.(next)
     } catch (failure) {
+      if (sequence !== sequenceRef.current || failure?.name === 'AbortError') return
       setError({
         code: failure?.data?.code || '',
         message: failure?.message || '读取失败',
         hint: failure?.data?.hint || ''
       })
     } finally {
-      setBusy(false)
+      if (sequence === sequenceRef.current) {
+        setBusy(false)
+        abortRef.current = null
+      }
     }
   }
 
@@ -37,7 +63,7 @@ export function FeishuDocProbe({ compact = false, onLogin, onSuccess }) {
       <div className="mc-doc-probe-row">
         <input className="mc-input" value={url} spellCheck={false}
           placeholder="粘贴一篇飞书文档链接，例如 https://xxx.feishu.cn/docx/…"
-          onChange={(event) => { setUrl(event.target.value); setError(null) }} />
+          onChange={(event) => changeUrl(event.target.value)} />
         <button type="button" className="mc-button" disabled={busy} onClick={run}>
           {busy ? '读取中…' : '测试读取'}
         </button>

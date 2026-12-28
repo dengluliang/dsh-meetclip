@@ -3,6 +3,7 @@ import { LaunchForm, MeetingForm, VideoForm } from '../NewCaptureDialog.jsx'
 import { LinkCardForm } from './LinkCardForm.jsx'
 import { openSettings } from '../../lib/settings-bus.js'
 import { useShortcut } from '../../interaction/shortcuts.js'
+import { PresenceContext } from '../../interaction/presence.jsx'
 
 const TITLES = {
   launch: ['发布会直播', '粘贴直播间链接，预检通过后开始采集'],
@@ -17,6 +18,8 @@ const PANEL_MIN_HEIGHT = 200
 const PANEL_MAX_HEIGHT = 660
 
 export function CaptureInline({ t, type = 'launch', url = '', file = null, files = null, onClose, onCreated, onSubmitted }) {
+  const exiting = React.useContext(PresenceContext)
+  const [busy, setBusy] = React.useState(false)
   const [options, setOptions] = React.useState(null)
   const [optionsError, setOptionsError] = React.useState('')
   const [health, setHealth] = React.useState({ depsReady: null, asrReady: null, active: 0 })
@@ -120,19 +123,21 @@ export function CaptureInline({ t, type = 'launch', url = '', file = null, files
   }, [type])
 
   useShortcut((event) => {
-    if (event.key !== 'Escape') return false
+    if (event.key !== 'Escape' || exiting || busy) return false
     event.stopPropagation()
     onClose()
     return true
-  }, { order: 40 })
+  }, { enabled: !exiting && !busy, order: 40 })
 
   const [title, subtitle] = TITLES[type] || TITLES.launch
 
   return (
     <section ref={panelRef} className="mc-capture-inline mc-omnibox-pop" role="dialog" aria-label={title}
+      data-state={exiting ? 'closed' : 'open'} aria-hidden={exiting ? 'true' : undefined}
       style={panelMaxHeight ? { maxHeight: `${panelMaxHeight}px` } : undefined}
       onKeyDown={(event) => {
         if (event.key !== 'Enter' || event.shiftKey) return
+        if (event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return
         const tag = event.target?.tagName
         if (!(tag === 'INPUT' || event.target?.isContentEditable)) return
         if (/^(file|checkbox|radio|button|submit|reset)$/.test(event.target?.type || '')) return
@@ -144,7 +149,7 @@ export function CaptureInline({ t, type = 'launch', url = '', file = null, files
           <strong>{title}</strong>
           <span>{subtitle}</span>
         </div>
-        <button type="button" className="mc-icon-button" onClick={onClose} aria-label="关闭采集面板">×</button>
+        <button type="button" className="mc-icon-button" disabled={busy} onClick={onClose} aria-label="关闭采集面板">×</button>
       </header>
       <div className="mc-capture-inline-body">
         {health.depsReady === false && type !== 'meeting' && type !== 'doc' ? (
@@ -160,17 +165,17 @@ export function CaptureInline({ t, type = 'launch', url = '', file = null, files
           <div className="mc-notice" data-tone="info">已有 {health.active} 个任务在运行，新任务会排队；直播轮到后才开始采集。</div>
         ) : null}
         {type === 'launch' ? (
-          <LaunchForm t={t} health={health} initialUrl={url} onClose={onClose} onCreated={onCreated} />
+          <LaunchForm t={t} health={health} initialUrl={url} onClose={onClose} onCreated={onCreated} onBusyChange={setBusy} />
         ) : null}
         {type === 'video' ? (
           <VideoForm t={t} options={options} initialUrl={url} onClose={onClose}
-            onCreated={onCreated} onSubmitted={onSubmitted} />
+            onCreated={onCreated} onSubmitted={onSubmitted} onBusyChange={setBusy} />
         ) : null}
         {type === 'meeting' ? (
           <MeetingForm t={t} options={options} optionsError={optionsError} initialFile={file}
-            initialFiles={files} onClose={onClose} onCreated={onCreated} />
+            initialFiles={files} onClose={onClose} onCreated={onCreated} onBusyChange={setBusy} />
         ) : null}
-        {type === 'doc' ? <LinkCardForm t={t} onClose={onClose} onCreated={onCreated} /> : null}
+        {type === 'doc' ? <LinkCardForm t={t} onClose={onClose} onCreated={onCreated} onBusyChange={setBusy} /> : null}
       </div>
     </section>
   )

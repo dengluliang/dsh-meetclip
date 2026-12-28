@@ -48,13 +48,17 @@ function cancelFrame(id) {
 // 于是每帧只改合成层的 transform，不再重绘整屏背景，也不会让舞台整棵子树重算样式。
 const GRID_EDGE = 64
 
-export function useScatterCamera({ stageRef, worldRef, gridRef }) {
+export function useScatterCamera({ stageRef, worldRef, gridRef, onChange }) {
+  const onChangeRef = React.useRef(onChange)
+  onChangeRef.current = onChange
+  const notifyAtRef = React.useRef(0)
   const cam = React.useRef({
     x: 0, y: 0, s: 1,
     tx: 0, ty: 0, ts: 1,
     vx: 0, vy: 0, vs: 0,
     stiffness: 90, damping: 17,
     gridSpan: 0,
+    lastTick: 0,
     raf: 0
   })
 
@@ -76,11 +80,24 @@ export function useScatterCamera({ stageRef, worldRef, gridRef }) {
       const gy = ((current.y + GRID_EDGE) % span + span) % span
       grid.style.transform = `translate3d(${gx}px, ${gy}px, 0)`
     }
+    // Let React re-run the viewport culling at most ~7 times/second while the
+    // camera moves; the final idle/instant call below always catches up.
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    if (onChangeRef.current && now - notifyAtRef.current > 140) {
+      notifyAtRef.current = now
+      onChangeRef.current()
+    }
   }, [stageRef, worldRef, gridRef])
 
-  const tick = React.useCallback(() => {
+  const tick = React.useCallback((time) => {
     const current = cam.current
-    const dt = 1 / 60
+    // Real frame delta keeps the spring's wall-clock duration identical on
+    // 60/120Hz displays; the previous fixed 1/60 integrated twice as fast at
+    // 120Hz. Clamp long gaps (background tab, GC pause) for stability.
+    const previous = current.lastTick || 0
+    const frame = Number.isFinite(time) && previous ? (time - previous) / 1000 : 1 / 60
+    const dt = Math.min(1 / 30, Math.max(1 / 240, frame))
+    current.lastTick = Number.isFinite(time) ? time : 0
     const stiffness = current.stiffness
     const damping = current.damping
     current.vx += (stiffness * (current.tx - current.x) - damping * current.vx) * dt
@@ -103,7 +120,9 @@ export function useScatterCamera({ stageRef, worldRef, gridRef }) {
       current.vy = 0
       current.vs = 0
       current.raf = 0
+      current.lastTick = 0
       apply()
+      onChangeRef.current?.()
       return
     }
     current.raf = nowFrame()(tick)
@@ -125,10 +144,12 @@ export function useScatterCamera({ stageRef, worldRef, gridRef }) {
       current.vy = 0
       current.vs = 0
       current.raf = 0
+      current.lastTick = 0
       apply()
+      onChangeRef.current?.()
       return
     }
-    if (!current.raf) current.raf = nowFrame()(tick)
+    if (!current.raf) { current.lastTick = 0; current.raf = nowFrame()(tick) }
   }, [apply, tick])
 
   const halt = React.useCallback(() => {
@@ -141,6 +162,7 @@ export function useScatterCamera({ stageRef, worldRef, gridRef }) {
     current.tx = current.x
     current.ty = current.y
     current.ts = current.s
+    current.lastTick = 0
   }, [])
 
   const zoomAt = React.useCallback((factor, mx, my, instant = true) => {

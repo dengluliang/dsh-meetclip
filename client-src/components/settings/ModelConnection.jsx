@@ -87,6 +87,7 @@ export function ModelConnection({
   }
 
   async function probeAsr() {
+    if (asrProbe?.busy) return
     if (!asrModel) { setAsrProbe({ ok: false, text: '请先选择语音模型' }); return }
     setAsrProbe({ busy: true, text: '正在用 1 秒静音测试…' })
     try {
@@ -101,6 +102,7 @@ export function ModelConnection({
   }
 
   async function probeText() {
+    if (textProbe?.busy) return
     if (!textModel) { setTextProbe({ ok: false, text: '请先选择文字模型' }); return }
     setTextProbe({ busy: true, text: '正在请求文字模型…' })
     try {
@@ -157,7 +159,7 @@ export function ModelConnection({
       </label>
       <div className="mc-actions">
         <button type="button" className="mc-button" data-variant={catalog ? undefined : 'primary'}
-          disabled={busy === 'connect' || !canConnect} onClick={connect}>
+          disabled={Boolean(busy) || asrProbe?.busy || textProbe?.busy || !canConnect} onClick={connect}>
           {busy === 'connect' ? '连接中…' : catalog ? '重新获取模型' : '连接并获取模型'}
         </button>
         {catalog ? <span className="mc-foot-meta">已获取 {catalog.count} 个模型</span> : null}
@@ -187,9 +189,9 @@ export function ModelConnection({
           ) : null}
           {showSave ? (
             <div className="mc-actions">
-              <button type="button" className="mc-button" disabled={Boolean(busy)} onClick={probeAsr}>测试语音</button>
-              <button type="button" className="mc-button" disabled={Boolean(busy)} onClick={probeText}>测试文字</button>
-              <button type="button" className="mc-button" data-variant="primary" disabled={Boolean(busy)} onClick={save}>
+              <button type="button" className="mc-button" disabled={Boolean(busy) || asrProbe?.busy || textProbe?.busy} onClick={probeAsr}>测试语音</button>
+              <button type="button" className="mc-button" disabled={Boolean(busy) || asrProbe?.busy || textProbe?.busy} onClick={probeText}>测试文字</button>
+              <button type="button" className="mc-button" data-variant="primary" disabled={Boolean(busy) || asrProbe?.busy || textProbe?.busy} onClick={save}>
                 {busy === 'save' ? '保存中…' : saveLabel}
               </button>
             </div>

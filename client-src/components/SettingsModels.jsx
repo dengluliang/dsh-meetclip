@@ -79,6 +79,7 @@ export function SettingsModels({ t }) {
   }
 
   async function probeAsrModel() {
+    if (asrProbe?.state === 'busy') return
     const model = String(asr?.model || asr?.default_model || '').trim()
     const base = String(asr?.base_url || asr?.default_base_url || '').trim()
     if (!model) { setAsrProbe({ ok: false, text: '还没有保存语音模型，请先在上方连接并保存' }); return }
@@ -93,6 +94,7 @@ export function SettingsModels({ t }) {
   }
 
   async function probeTextModel() {
+    if (textProbe?.state === 'busy') return
     const model = String(ai?.model || '').trim()
     const base = String(ai?.base_url || '').trim()
     if (!model) { setTextProbe({ ok: false, text: '还没有保存文字模型，请先在上方连接并保存' }); return }
@@ -205,7 +207,7 @@ export function SettingsModels({ t }) {
             链接视频、批量导入和直播没有单独的语种选择，按这里转写；会议和「转写选项」里仍可单条修改。默认中文可以避开自动识别把中文听成外文。
           </p>
           <div className="mc-actions">
-            <button type="button" className="mc-button" disabled={Boolean(busy)} onClick={probeAsrModel}>
+            <button type="button" className="mc-button" disabled={Boolean(busy) || asrProbe?.state === 'busy'} onClick={probeAsrModel}>
               {asrProbe?.state === 'busy' ? '测试中…' : '测试连接'}
             </button>
           </div>
@@ -220,19 +222,19 @@ export function SettingsModels({ t }) {
                 <span>Base URL</span>
                 <input className="mc-input" value={asrCustom.base_url} spellCheck={false}
                   placeholder={BASE_PLACEHOLDER}
-                  onChange={(event) => setAsrCustom((value) => ({ ...value, base_url: event.target.value }))} />
+                  onChange={(event) => { setError(''); setAsrCustom((value) => ({ ...value, base_url: event.target.value })) }} />
               </label>
               <label className="mc-form-row">
                 <span>模型 ID</span>
                 <input className="mc-input" value={asrCustom.model} spellCheck={false}
                   placeholder={MODEL_PLACEHOLDER}
-                  onChange={(event) => setAsrCustom((value) => ({ ...value, model: event.target.value }))} />
+                  onChange={(event) => { setError(''); setAsrCustom((value) => ({ ...value, model: event.target.value })) }} />
               </label>
               <label className="mc-form-row">
                 <span>API Key</span>
                 <input className="mc-input" type="password" value={asrCustom.api_key} autoComplete="off"
                   placeholder={mask(asr?.custom?.has_key, '粘贴自定义 API Key')}
-                  onChange={(event) => setAsrCustom((value) => ({ ...value, api_key: event.target.value }))} />
+                  onChange={(event) => { setError(''); setAsrCustom((value) => ({ ...value, api_key: event.target.value })) }} />
               </label>
               <div className="mc-actions">
                 <button type="button" className="mc-button mc-button-small" disabled={Boolean(busy)} onClick={saveAsrCustom}>
@@ -257,7 +259,7 @@ export function SettingsModels({ t }) {
             <div className="mc-row"><span className="mc-row-key">服务地址</span><span className="mc-row-value mc-mono" title={ai?.base_url || ''}>{ai?.base_url || '未配置'}</span></div>
           </div>
           <div className="mc-actions">
-            <button type="button" className="mc-button" disabled={Boolean(busy)} onClick={probeTextModel}>
+            <button type="button" className="mc-button" disabled={Boolean(busy) || textProbe?.state === 'busy'} onClick={probeTextModel}>
               {textProbe?.state === 'busy' ? '测试中…' : '测试连接'}
             </button>
           </div>
@@ -272,19 +274,19 @@ export function SettingsModels({ t }) {
                 <span>Base URL</span>
                 <input className="mc-input" value={aiCustom.base_url} spellCheck={false}
                   placeholder={BASE_PLACEHOLDER}
-                  onChange={(event) => setAiCustom((value) => ({ ...value, base_url: event.target.value }))} />
+                  onChange={(event) => { setError(''); setAiCustom((value) => ({ ...value, base_url: event.target.value })) }} />
               </label>
               <label className="mc-form-row">
                 <span>模型 ID</span>
                 <input className="mc-input" value={aiCustom.model} spellCheck={false}
                   placeholder={TEXT_MODEL_PLACEHOLDER}
-                  onChange={(event) => setAiCustom((value) => ({ ...value, model: event.target.value }))} />
+                  onChange={(event) => { setError(''); setAiCustom((value) => ({ ...value, model: event.target.value })) }} />
               </label>
               <label className="mc-form-row">
                 <span>API Key</span>
                 <input className="mc-input" type="password" value={aiCustom.api_key} autoComplete="off"
                   placeholder={mask(ai?.own_key, '粘贴自定义 API Key')}
-                  onChange={(event) => setAiCustom((value) => ({ ...value, api_key: event.target.value }))} />
+                  onChange={(event) => { setError(''); setAiCustom((value) => ({ ...value, api_key: event.target.value })) }} />
               </label>
               <div className="mc-actions">
                 <button type="button" className="mc-button mc-button-small" disabled={Boolean(busy)} onClick={saveAiCustom}>

@@ -125,10 +125,6 @@
   height: 7px !important;
 }
 
-.mc-update-bar span {
-  transition: width .25s ease;
-}
-
 .mc-update-bar span.is-indeterminate {
   width: 35%;
   animation: mc-update-sweep 1.15s ease-in-out infinite;

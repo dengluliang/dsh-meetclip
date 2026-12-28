@@ -14,6 +14,18 @@ import { MOTION } from './motion.js'
 export function Popover({
   open, onOpenChange, placement = 'bottom-end', renderTrigger, label, children, className = ''
 }) {
+  // Portal stays mounted for the exit animation; `open` still drives
+  // positioning and dismissal, so no stale listeners or focus traps remain.
+  const [mounted, setMounted] = React.useState(Boolean(open))
+  React.useEffect(() => {
+    if (open) {
+      setMounted(true)
+      return undefined
+    }
+    if (!mounted) return undefined
+    const timer = setTimeout(() => setMounted(false), 170)
+    return () => clearTimeout(timer)
+  }, [open, mounted])
   const {
     refs, floatingStyles, context, placement: actualPlacement, isPositioned
   } = useFloating({
@@ -36,12 +48,13 @@ export function Popover({
   return (
     <>
       {renderTrigger({ ref: refs.setReference, ...getReferenceProps() })}
-      {open ? createPortal(
+      {mounted ? createPortal(
         <FloatingFocusManager context={context} modal={false} initialFocus={-1} returnFocus>
           <div
             ref={refs.setFloating}
             className={`mc-ui-popover ${className}`}
             aria-label={label}
+            data-state={open ? 'open' : 'closed'}
             data-placement={actualPlacement}
             style={{ ...floatingStyles, visibility: isPositioned ? 'visible' : 'hidden' }}
             {...getFloatingProps()}
@@ -60,20 +73,25 @@ export function Popover({
 /* --------------------------------------------------------- */
 
 export function Tooltip({ content, children, side = 'top' }) {
-  // A local provider keeps Tooltip self-contained: business views never need
-  // to remember a second global provider, and settings/main chunks can each
-  // use the primitive without sharing React context.
+  return (
+    <TooltipPrimitive.Root>
+      <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
+      <TooltipPrimitive.Portal>
+        <TooltipPrimitive.Content className="mc-ui-tooltip" side={side} sideOffset={7} collisionPadding={10}>
+          {content}
+          <TooltipPrimitive.Arrow className="mc-ui-tooltip-arrow" />
+        </TooltipPrimitive.Content>
+      </TooltipPrimitive.Portal>
+    </TooltipPrimitive.Root>
+  )
+}
+
+// One provider per mounted view shares the open delay, so scanning from one
+// tooltip trigger to the next does not restart the delay (Radix skipDelay).
+export function TooltipProvider({ children }) {
   return (
     <TooltipPrimitive.Provider delayDuration={360} skipDelayDuration={120}>
-      <TooltipPrimitive.Root>
-        <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
-        <TooltipPrimitive.Portal>
-          <TooltipPrimitive.Content className="mc-ui-tooltip" side={side} sideOffset={7} collisionPadding={10}>
-            {content}
-            <TooltipPrimitive.Arrow className="mc-ui-tooltip-arrow" />
-          </TooltipPrimitive.Content>
-        </TooltipPrimitive.Portal>
-      </TooltipPrimitive.Root>
+      {children}
     </TooltipPrimitive.Provider>
   )
 }

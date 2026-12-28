@@ -9,6 +9,10 @@ import { hitTestPackTarget, PACK_ARM_DELAY_MS } from './pack-model.js'
 import { centerOn, fitToBounds, frameHome, nudgeIntoView, screenRectOf, screenToWorld } from './scatter-camera.js'
 import { reducedMotion, stageSize, stageRect as readStageRect, useScatterCamera } from './useScatterCamera.js'
 import { useShortcut } from '../../interaction/shortcuts.js'
+import { Presence, PresenceContext } from '../../interaction/presence.jsx'
+
+// Remounting after a view switch must not solve the whole wall again.
+const layoutCache = { signature: '', layout: null }
 
 const LAYOUT_KEY = 'meetclip.scatter.layout.v2'
 const CAMERA_KEY = 'meetclip.scatter.cam.v1'
@@ -92,6 +96,20 @@ export function PinMark() {
   )
 }
 
+function DragTargetHint({ ready, glowStyle, hintClass, hintStyle, text }) {
+  const exiting = React.useContext(PresenceContext)
+  const leave = exiting ? ' is-leaving' : ''
+  return (
+    <>
+      <span className={`mc-pack-glow${leave}`} data-ready={ready ? 'true' : 'false'} style={glowStyle} aria-hidden="true" />
+      <div className={`${hintClass}${leave}`} style={hintStyle} role="status" aria-live="polite">
+        <i aria-hidden="true" />
+        <span>{text}</span>
+      </div>
+    </>
+  )
+}
+
 export function ScatterCanvas({
   entries = [],
   visibleKeys = null,
@@ -107,12 +125,22 @@ export function ScatterCanvas({
   onToast,
   onMergeCards,
   onBlankContextMenu,
-  layoutApiRef = null
+  layoutApiRef = null,
+  skipInitialEntrance = false
 }) {
   const stageRef = React.useRef(null)
   const worldRef = React.useRef(null)
   const gridRef = React.useRef(null)
-  const { cam, flyTo, halt, zoomAt, home, stageSize: getStageSize } = useScatterCamera({ stageRef, worldRef, gridRef })
+  const [viewEpoch, setViewEpoch] = React.useState(0)
+  const { cam, flyTo, halt, zoomAt, home, stageSize: getStageSize } = useScatterCamera({
+    stageRef, worldRef, gridRef, onChange: () => setViewEpoch((value) => value + 1)
+  })
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    const onResize = () => setViewEpoch((value) => value + 1)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
   const fittedRef = React.useRef(false)
   const restoredRef = React.useRef(false)
 
@@ -196,9 +224,17 @@ export function ScatterCanvas({
   const manualSig = React.useMemo(() => Object.keys(manual).sort().map((key) => `${key}=${manual[key].x},${manual[key].y}`).join('|'), [manual])
 
   const layout = React.useMemo(() => {
+    const signature = `${entriesSig}|${pinsSig}|${manualSig}|${resetEpoch}`
+    if (layoutCache.signature === signature && layoutCache.layout) {
+      layoutRef.current = layoutCache.layout
+      return layoutCache.layout
+    }
     const next = buildLayout(entries, { manual, pins, previous: layoutRef.current })
     layoutRef.current = next
+    layoutCache.signature = signature
+    layoutCache.layout = next
     return next
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entriesSig, pinsSig, manualSig, resetEpoch])
 
   const visibleEntries = React.useMemo(
@@ -339,6 +375,12 @@ export function ScatterCanvas({
   // 新卡片入场：从 Hero 方向轻轻飞出来，按顺序错峰。
   React.useLayoutEffect(() => {
     if (reducedMotion()) return
+    if (skipInitialEntrance) {
+      // Returning to scatter after a view switch must not replay the whole
+      // staggered entrance; later additions still animate via enteredRef.
+      visibleEntries.forEach((entry) => enteredRef.current.add(entryKey(entry)))
+      return
+    }
     visibleEntries.forEach((entry, index) => {
       const key = entryKey(entry)
       if (enteredRef.current.has(key)) return
@@ -744,27 +786,14 @@ export function ScatterCanvas({
         ? (drag.mode === 'add' ? `松手放进卡包 · ${count} 张` : '松手叠成卡包')
         : (drag.mode === 'add' ? '停一下，放进卡包' : '停一下，叠成卡包')
     return (
-      <React.Fragment key="pack-hint">
-        <span
-          className="mc-pack-glow"
-          data-ready={drag.armed ? 'true' : 'false'}
-          style={{
-            left: rect.left - 6,
-            top: rect.top - 6,
-            width: rect.width + 12,
-            height: rect.height + 12
-          }}
-          aria-hidden="true"
-        />
-        <div
-          className={`mc-pack-hint${drag.armed ? ' is-ready' : ''}${drag.sealing ? ' is-busy' : ''}`}
-          style={{ left, top }}
-          role="status"
-          aria-live="polite">
-          <i aria-hidden="true" />
-          <span>{text}</span>
-        </div>
-      </React.Fragment>
+      <DragTargetHint
+        key="pack-hint"
+        ready={Boolean(drag.armed)}
+        glowStyle={{ left: rect.left - 6, top: rect.top - 6, width: rect.width + 12, height: rect.height + 12 }}
+        hintClass={`mc-pack-hint${drag.armed ? ' is-ready' : ''}${drag.sealing ? ' is-busy' : ''}`}
+        hintStyle={{ left, top }}
+        text={text}
+      />
     )
   }
 
@@ -832,6 +861,33 @@ export function ScatterCanvas({
     onToast?.('已重新散落')
   }
 
+  // Only mount cards near the viewport. Offscreen entries still participate in
+  // layout, hit-testing and pack merges (those use positions, not DOM); a
+  // throttled camera callback re-runs this filter as the user pans/zooms.
+  const stageBox = getStageSize()
+  const renderEntries = React.useMemo(() => {
+    const margin = 420
+    return visibleEntries.filter((entry) => {
+      const position = layout.positions[entryKey(entry)]
+      if (!position) return false
+      const rect = screenRectOf(cam.current, position)
+      return rect.right >= -margin && rect.left <= stageBox.w + margin
+        && rect.bottom >= -margin && rect.top <= stageBox.h + margin
+    })
+  }, [visibleEntries, layout, cam, stageBox.w, stageBox.h, viewEpoch])
+  // Mount cards progressively so a 500-card wall does not sit in one long
+  // React commit; each batch lands inside a frame with culling keeping the
+  // offscreen subtrees out entirely.
+  const [paintLimit, setPaintLimit] = React.useState(24)
+  React.useEffect(() => {
+    if (paintLimit >= renderEntries.length) return undefined
+    const timer = setTimeout(() => {
+      setPaintLimit((value) => Math.min(value + 24, renderEntries.length))
+    }, 16)
+    return () => clearTimeout(timer)
+  }, [paintLimit, renderEntries.length])
+  const paintedEntries = renderEntries.length > paintLimit ? renderEntries.slice(0, paintLimit) : renderEntries
+
   const center = () => {
     const box = getStageSize()
     return [box.w / 2, box.h / 2]
@@ -866,7 +922,7 @@ export function ScatterCanvas({
         >
           {hero}
         </div>
-        {visibleEntries.map((entry, index) => {
+        {paintedEntries.map((entry, index) => {
           const key = entryKey(entry)
           const position = layout.positions[key]
           if (!position) return null
@@ -889,8 +945,8 @@ export function ScatterCanvas({
               data-pinned={pinned ? 'true' : undefined}
               data-pack-target={isPackTarget ? 'true' : undefined}
               style={{
-                left: x - position.w / 2,
-                top: y - position.h / 2,
+                '--mc-x': `${x - position.w / 2}px`,
+                '--mc-y': `${y - position.h / 2}px`,
                 width: position.w || CARD_W,
                 height: position.h,
                 '--tilt': `${position.tilt ?? 0}deg`,
@@ -916,7 +972,9 @@ export function ScatterCanvas({
         })}
       </div>
 
-      {packHintNode()}
+      <Presence open={Boolean(drag?.targetKey)} duration={160}>
+        {packHintNode()}
+      </Presence>
 
       {dropActive ? (
         <div className="mc-drop-zone">
@@ -935,6 +993,7 @@ export function ScatterCanvas({
         </div>
       ) : null}
 
+      <Presence open={Boolean(editor)}>
       {editor ? (
         <NoteEditor
           left={editor.left}
@@ -945,6 +1004,7 @@ export function ScatterCanvas({
           onSave={saveEditor}
         />
       ) : null}
+      </Presence>
 
       <div className="mc-scatter-controls" onPointerDown={(event) => event.stopPropagation()}>
         <button type="button" onClick={() => zoomAt(0.85, ...center(), false)} aria-label="缩小" title="缩小">−</button>

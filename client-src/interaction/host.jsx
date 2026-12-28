@@ -5,6 +5,7 @@
 // the notification library initializes only when the host actually mounts.
 import React from 'react'
 import { installNotifier, notify } from './runtime.js'
+import { installRovingTabs } from './roving-tabs.js'
 
 export async function installInteractionRuntime() {
   const { toast } = await import('sonner')
@@ -19,6 +20,7 @@ export async function installInteractionRuntime() {
 
 export function InteractionHost() {
   const [toaster, setToaster] = React.useState(null)
+  React.useEffect(() => installRovingTabs(), [])
   React.useEffect(() => {
     let alive = true
     let dispose

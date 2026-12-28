@@ -3,6 +3,7 @@ import {
 } from '../lib/api.js'
 import { clock } from '../lib/format.js'
 import { ContextMenuOverlay as ContextMenu, useContextMenu } from '../interaction/menu.jsx'
+import { ConfirmDialog } from '../interaction/dialog.jsx'
 
 const COLORS = ['#5b8def', '#d96c8a', '#4aa88b', '#c08a3e', '#8a6fd1', '#3f9fc4', '#c26a4a', '#6d8f3f']
 
@@ -10,10 +11,13 @@ export function SpeakersPanel({ detail, sessionId, onReload, t }) {
   const [editing, setEditing] = React.useState(null)
   const [draft, setDraft] = React.useState('')
   const [merging, setMerging] = React.useState(null)
+  const [mergingFrom, setMergingFrom] = React.useState('')
+  const [confirm, setConfirm] = React.useState(null)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState('')
   const [notice, setNotice] = React.useState('')
   const [plan, setPlan] = React.useState(null)
+  const [menuSpeaker, setMenuSpeaker] = React.useState('')
   const { menu, open: openMenu, close: closeMenu } = useContextMenu()
 
   const speakers = React.useMemo(() => {
@@ -67,14 +71,24 @@ export function SpeakersPanel({ detail, sessionId, onReload, t }) {
     const name = draft.trim()
     if (!name || name === speaker.name) { setEditing(null); return }
     const existing = speakers.find((item) => item.key !== speaker.key && item.name === name)
-    if (existing && !window.confirm(`“${name}”已存在，是否把 ${speaker.name} 合并到该发言人？`)) {
+    const apply = async () => {
+      await run('rename', async () => {
+        if (existing) await updateSpeakers(sessionId, {}, { [speaker.key]: existing.key })
+        else await updateSpeakers(sessionId, { [speaker.key]: name }, {})
+        setEditing(null)
+      })
+    }
+    if (existing) {
+      setConfirm({
+        title: '合并发言人？',
+        body: `“${name}”已存在，把 ${speaker.name} 合并到该发言人？`,
+        confirmLabel: '合并',
+        danger: true,
+        run: apply
+      })
       return
     }
-    await run('rename', async () => {
-      if (existing) await updateSpeakers(sessionId, {}, { [speaker.key]: existing.key })
-      else await updateSpeakers(sessionId, { [speaker.key]: name }, {})
-      setEditing(null)
-    })
+    await apply()
   }
 
   async function merge(speaker) {
@@ -86,14 +100,21 @@ export function SpeakersPanel({ detail, sessionId, onReload, t }) {
   }
 
   async function guess() {
-    const result = await guessSpeakers(sessionId).catch((failure) => {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await guessSpeakers(sessionId)
+      if (result) {
+        setPlan(result)
+        setNotice(result.skipped ? result.skipped : `找到 ${result.found || 0} 个名字，采纳前请核对依据`)
+        if (result.found) await onReload?.()
+      }
+    } catch (failure) {
       setError(failure?.message || String(failure))
-      return null
-    })
-    if (result) {
-      setPlan(result)
-      setNotice(result.skipped ? result.skipped : `找到 ${result.found || 0} 个名字，采纳前请核对依据`)
-      if (result.found) await onReload?.()
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -122,7 +143,8 @@ export function SpeakersPanel({ detail, sessionId, onReload, t }) {
         const candidate = item?.guess
         return (
         <div key={speaker.key} className="mc-speaker" style={{ borderLeftColor: speaker.color }}
-          onContextMenu={(event) => openMenu(event, [
+          data-menu={menuSpeaker === speaker.key ? 'true' : undefined}
+          onContextMenu={(event) => { setMenuSpeaker(speaker.key); openMenu(event, [
             { id: 'rename', label: '重命名…', onSelect: () => { setEditing(speaker.key); setDraft(speaker.name) } },
             {
               id: 'merge',
@@ -133,7 +155,7 @@ export function SpeakersPanel({ detail, sessionId, onReload, t }) {
                 onSelect: () => mergeWith(speaker, entry.key)
               }))
             }
-          ])}>
+          ]) }}>
           <div className="mc-speaker-head">
             {editing === speaker.key ? (
               <input className="mc-input mc-speaker-input" autoFocus value={draft}
@@ -179,13 +201,21 @@ export function SpeakersPanel({ detail, sessionId, onReload, t }) {
             ) : (
               <>
                 <button type="button" className="mc-button mc-button-small" onClick={() => { setEditing(speaker.key); setDraft(speaker.name) }}>改名</button>
-                <select className="mc-input mc-select mc-select-small" value={merging === speaker.key ? merging : ''}
+                <select className="mc-input mc-select mc-select-small" disabled={busy}
+                  value={mergingFrom === speaker.key ? (merging || '') : ''}
+                  aria-label={`把 ${speaker.name} 合并到…`}
                   onChange={(event) => {
                     const target = event.target.value
-                    if (!target) { setMerging(null); return }
+                    if (!target) { setMerging(''); setMergingFrom(''); return }
                     setMerging(target)
-                    if (window.confirm(`把“${speaker.name}”的全部发言合并到另一位发言人？`)) mergeWith(speaker, target)
-                    else setMerging(null)
+                    setMergingFrom(speaker.key)
+                    setConfirm({
+                      title: '合并发言人？',
+                      body: `把“${speaker.name}”的全部发言合并到另一位发言人？`,
+                      confirmLabel: '合并',
+                      danger: true,
+                      run: () => mergeWith(speaker, target)
+                    })
                   }}>
                   <option value="">合并到…</option>
                   {speakers.filter((item2) => item2.key !== speaker.key).map((item2) => (
@@ -199,14 +229,33 @@ export function SpeakersPanel({ detail, sessionId, onReload, t }) {
         )
       })}
       {error ? <p className="mc-error-text" role="alert">{error}</p> : null}
-      <ContextMenu menu={menu} onClose={closeMenu} />
+      <ConfirmDialog
+        open={Boolean(confirm)}
+        onOpenChange={(next) => {
+          if (next) return
+          setConfirm(null)
+          setMerging('')
+          setMergingFrom('')
+        }}
+        title={confirm?.title || ''}
+        description={confirm?.body || ''}
+        confirmLabel={confirm?.confirmLabel || '确认'}
+        danger={Boolean(confirm?.danger)}
+        onConfirm={() => {
+          const action = confirm?.run
+          setConfirm(null)
+          action?.()
+        }}
+      />
+      <ContextMenu menu={menu} onClose={() => { setMenuSpeaker(''); closeMenu() }} />
     </div>
   )
 
   async function mergeWith(speaker, target) {
     await run('merge', async () => {
       await updateSpeakers(sessionId, {}, { [speaker.key]: target })
-      setMerging(null)
+      setMerging('')
+      setMergingFrom('')
     })
   }
 }

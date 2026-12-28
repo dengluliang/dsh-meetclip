@@ -297,13 +297,19 @@ try {
   // Sortable keyboard path.
   const orderBefore = await evaluate(`Array.from(document.querySelectorAll('[data-mc-ui-sortable-row]')).map((el) => el.getAttribute('data-id')).join(',')`)
   await evaluate(`document.querySelector('.mc-ui-drag-handle').focus()`)
-  await sleep(120)
+  await waitFor(async () => (await activeId()) === '' && (await evaluate(`document.activeElement?.className`)) === 'mc-ui-drag-handle', 'sortable handle focused')
   await pressKey('Space')
-  await sleep(160)
+  await waitFor(async () => (await count('[data-mc-ui-sortable-row][data-dragging="true"]')) === 1, 'sortable picks up on Space', 2000)
   await pressKey('ArrowDown')
-  await sleep(160)
+  await waitFor(async () => (await text('[role="status"]')).includes('卡片 B'), 'sortable announces the move to B', 2000)
   await pressKey('Space')
-  await sleep(380)
+  // Dnd-kit commits the drop on the frame after the cancelable drop event;
+  // wait for the committed order instead of sampling a fixed delay.
+  await waitFor(
+    async () => (await evaluate(`Array.from(document.querySelectorAll('[data-mc-ui-sortable-row]')).map((el) => el.getAttribute('data-id')).join(',')`)) !== orderBefore,
+    'sortable drop commits',
+    2000
+  )
   const orderAfter = await evaluate(`Array.from(document.querySelectorAll('[data-mc-ui-sortable-row]')).map((el) => el.getAttribute('data-id')).join(',')`)
   check(orderAfter !== orderBefore, `sortable: Space/ArrowDown/Space reorders (${orderBefore} → ${orderAfter})`)
 

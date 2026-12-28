@@ -14,6 +14,7 @@ import { registerCardReferenceSource } from './lib/cards.js'
 import { translator, zh } from './lib/i18n.js'
 import { installStyles } from './lib/styles.js'
 import { InteractionHost } from './interaction/host.jsx'
+import { TooltipProvider } from './interaction/index.jsx'
 
 export const inject = ['slots']
 
@@ -63,12 +64,21 @@ export function apply(ctx) {
     }
   }
 
-  const PanelView = withLocale(Panel)
+  function MeetClipPanelView(props) {
+    return (
+      <TooltipProvider>
+        <Panel {...props} />
+      </TooltipProvider>
+    )
+  }
+  const PanelView = withLocale(MeetClipPanelView)
   // 设置页在按需 chunk 里（client.settings.js）：只有宿主真的展开这个分区时才取。
   const SettingsView = withLocale(function MeetClipSettingsSection(props) {
     return (
-      <Deferred chunk="settings" view="Settings" props={props}
-        loading={<div className="mc-deferred-note">正在加载设置…</div>} />
+      <TooltipProvider>
+        <Deferred chunk="settings" view="Settings" props={props}
+          loading={<div className="mc-deferred-note">正在加载设置…</div>} />
+      </TooltipProvider>
     )
   })
 

@@ -20,7 +20,10 @@ import { MinutesNotesPanel } from './MinutesNotesPanel.jsx'
 import { SpeakersPanel } from './SpeakersPanel.jsx'
 import { ContextMenuOverlay as ContextMenu, Menu, useContextMenu } from '../interaction/menu.jsx'
 import { ConfirmDialog, Dialog } from '../interaction/dialog.jsx'
+import { Presence } from '../interaction/presence.jsx'
 import { useShortcut } from '../interaction/shortcuts.js'
+import { withViewTransition } from '../interaction/motion.js'
+import { getCachedSessionDetail, rememberSessionDetail } from '../lib/session-detail-cache.js'
 import { notify } from '../interaction/runtime.js'
 import { copyImageFromUrl } from '../lib/clipboard-image.js'
 import {
@@ -70,9 +73,9 @@ function mergeMissingRanges(rows) {
 }
 
 export function SessionDetail({ sessionId, summary, t, backendStopped, onBackendRefresh, focus, onChanged, onDeleted, onCreated }) {
-  const [detail, setDetail] = React.useState(null)
+  const [detail, setDetail] = React.useState(() => getCachedSessionDetail(sessionId))
   const [error, setError] = React.useState('')
-  const [loading, setLoading] = React.useState(true)
+  const [loading, setLoading] = React.useState(() => !getCachedSessionDetail(sessionId))
   const [tab, setTab] = React.useState('content')
   // 打点入口已移除，检查器默认落在「信息」；历史标记仍在「标记」页只读展示。
   const [inspector, setInspector] = React.useState('info')
@@ -193,6 +196,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
           if (!priority) setLoading(true)
           try {
             const next = preserveTranscriptIdentity(detailSnapshotRef.current, await getSession(sessionId))
+            rememberSessionDetail(sessionId, next)
             detailSnapshotRef.current = next
             const reconciled = reconcileTranscriptOverlay(transcriptOverlayRef.current, next)
             transcriptOverlayRef.current = reconciled
@@ -212,8 +216,8 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   }, [sessionId])
 
   React.useEffect(() => {
-    setDetail(null)
-    detailSnapshotRef.current = null
+    setDetail(getCachedSessionDetail(sessionId))
+    detailSnapshotRef.current = getCachedSessionDetail(sessionId)
     setError('')
     setTab('content')
     setSelectedMarkId(null)
@@ -492,11 +496,25 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
       if (!next) {
         setQuoteSelection(null)
         setQuoteBarPos(null)
+      } else {
+        // Follow a drag in progress instead of freezing the bar at mouseup.
+        setQuoteBarPos(measureQuoteBarPos())
       }
     }
     document.addEventListener('selectionchange', sync)
     return () => document.removeEventListener('selectionchange', sync)
   }, [])
+
+  React.useEffect(() => {
+    if (!quoteSelection || typeof window === 'undefined') return undefined
+    const update = () => setQuoteBarPos(measureQuoteBarPos())
+    window.addEventListener('scroll', update, true)
+    window.addEventListener('resize', update)
+    return () => {
+      window.removeEventListener('scroll', update, true)
+      window.removeEventListener('resize', update)
+    }
+  }, [quoteSelection])
 
   React.useEffect(() => {
     if (tab !== 'content') {
@@ -507,10 +525,21 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   }, [tab])
 
   React.useEffect(() => {
-    if (!findOpen) return undefined
+    if (!findOpen) {
+      setFindMatches([])
+      setFindIndex(0)
+      setFinding(false)
+      return undefined
+    }
     const query = findQuery.trim()
-    if (!query) { setFindMatches([]); setFindIndex(0); return undefined }
+    if (!query) {
+      setFindMatches([])
+      setFindIndex(0)
+      setFinding(false)
+      return undefined
+    }
     let cancelled = false
+    setFinding(true)
     const timer = setTimeout(async () => {
       setFinding(true)
       try {
@@ -542,8 +571,8 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
       if (event.key === 'Escape') {
         if (lightbox || findOpen) {
           event.preventDefault()
-          setLightbox(null)
-          setFindOpen(false)
+          if (lightbox) setLightbox(null)
+          else withViewTransition(() => setFindOpen(false))
           return true
         }
       }
@@ -554,7 +583,8 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
         copyShots([lightbox.list[lightbox.index] || lightbox.list[0]])
         return true
       }
-      if (!inside || typing) return false
+      // The lightbox portals to document.body, so its arrows must not depend
+      // on the keydown target being inside .mc-root.
       if (lightbox?.list?.length > 1 && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
         event.preventDefault()
         const delta = event.key === 'ArrowRight' ? 1 : -1
@@ -565,6 +595,13 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
         return true
       }
       const modifier = event.metaKey || event.ctrlKey
+      // ⌘G/⇧⌘G while the find input is focused still steps through matches.
+      if (modifier && !event.altKey && event.key.toLowerCase() === 'g' && findOpen && tab === 'content') {
+        event.preventDefault()
+        stepFind(event.shiftKey ? -1 : 1)
+        return true
+      }
+      if (!inside || typing) return false
       if (modifier && event.altKey && event.key.toLowerCase() === 'i') {
         event.preventDefault()
         setShowInspector((value) => !value)
@@ -930,18 +967,15 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     }
   }
 
-  function captureQuoteSelection() {
-    const draft = readQuoteSelectionDraft()
-    if (!draft) {
-      setQuoteSelection(null)
-      setQuoteBarPos(null)
-      return
-    }
-    setQuoteSelection(draft)
+  function measureQuoteBarPos() {
     try {
       const selection = window.getSelection()
+      if (!selection || selection.isCollapsed || !selection.rangeCount) return null
       const range = selection.getRangeAt(0)
       const rect = range.getBoundingClientRect()
+      if (!rect || (!rect.width && !rect.height)) return null
+      const height = window.innerHeight || 800
+      if (rect.bottom < 0 || rect.top > height) return null
       const viewport = window.innerWidth || 1200
       // 优先放在选区右侧（不盖住上一行）；右边放不下才回到选区上方。
       let left = rect.right + 8
@@ -959,16 +993,26 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
         }
       } catch {}
       if (left + 140 <= viewport - 8) {
-        setQuoteBarPos({ left: Math.round(left), top: Math.max(8, Math.round(rect.top - 2)) })
-      } else {
-        setQuoteBarPos({
-          left: Math.max(8, Math.min(viewport - 250, Math.round(rect.left))),
-          top: Math.max(8, Math.round(rect.top - 40))
-        })
+        return { left: Math.round(left), top: Math.max(8, Math.round(rect.top - 2)) }
+      }
+      return {
+        left: Math.max(8, Math.min(viewport - 250, Math.round(rect.left))),
+        top: Math.max(8, Math.round(rect.top - 40))
       }
     } catch {
-      setQuoteBarPos(null)
+      return null
     }
+  }
+
+  function captureQuoteSelection() {
+    const draft = readQuoteSelectionDraft()
+    if (!draft) {
+      setQuoteSelection(null)
+      setQuoteBarPos(null)
+      return
+    }
+    setQuoteSelection(draft)
+    setQuoteBarPos(measureQuoteBarPos())
   }
 
   function sortQuotes(list) {
@@ -988,7 +1032,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     } else {
       showToast(`${fromSelection ? '已收藏所选' : '已收藏金句'} · ${clock(quote.ts)}`, {
         label: '查看',
-        run: () => { setShowInspector(true); setInspector('quotes') }
+        run: () => withViewTransition(() => { setShowInspector(true); setInspector('quotes') })
       })
     }
     try { window.getSelection?.()?.removeAllRanges?.() } catch {}
@@ -1208,8 +1252,10 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   }
 
   function openFind() {
-    setTab('content')
-    setFindOpen(true)
+    withViewTransition(() => {
+      setTab('content')
+      setFindOpen(true)
+    })
   }
 
   async function act(label, operation, message) {
@@ -1268,11 +1314,15 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   }
 
   async function openExport() {
+    if (exporting) return
     setExporting(true)
+    const toastId = notify.loading('正在准备导出…')
     try {
       const result = await exportMarkdown(sessionId)
+      notify.dismiss(toastId)
       setExportData(result)
     } catch (failure) {
+      notify.dismiss(toastId)
       showToast(failure?.message || String(failure))
     } finally {
       setExporting(false)
@@ -1434,6 +1484,8 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     { id: 'delete', type: 'item', label: t('detail.delete'), danger: true, onSelect: removeRecord }
   ]
 
+  const hardError = Boolean(error) && !detail && !loading
+
   return (
     <div className="mc-detail" tabIndex={0}>
       <header className="mc-detail-head">
@@ -1529,16 +1581,16 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
             <Menu
               label={t('detail.more')}
               align="end"
-              trigger={<button type="button" className="mc-button mc-button-small">{t('detail.more')}</button>}
+              trigger={<button type="button" className="mc-button mc-button-small" disabled={exporting}>{t('detail.more')}</button>}
               items={moreMenuItems}
             />
           </div>
-          <button type="button" className="mc-icon-button" onClick={() => setShowInspector((value) => !value)}
+          <button type="button" className="mc-icon-button" onClick={() => withViewTransition(() => setShowInspector((value) => !value))}
             aria-label={showInspector ? '隐藏检查器' : '显示检查器'} title={showInspector ? '隐藏检查器（⌥⌘I）' : '显示检查器（⌥⌘I）'}>▤</button>
         </div>
       </header>
 
-      {error ? (
+      {error && detail ? (
         <div className="mc-detail-error" role="alert">
           <strong>{t('detail.error')}</strong>
           <span>{error}</span>
@@ -1563,7 +1615,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
               {actionBusy === 'retranscribe' ? t('status.processing') : t('detail.fillMissing')}
             </button>
             <button type="button" className="mc-button mc-button-small"
-              aria-expanded={showGaps} onClick={() => setShowGaps((value) => !value)}>
+              aria-expanded={showGaps} onClick={() => withViewTransition(() => setShowGaps((value) => !value))}>
               {showGaps
                 ? t('detail.gapsHide')
                 : t('detail.gapsShow').replace('{count}', String(missingRanges.length))}
@@ -1624,9 +1676,9 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
 
       <div className="mc-detail-tabs" role="tablist">
         <button type="button" role="tab" aria-selected={tab === 'content'} data-active={tab === 'content'}
-          className="mc-tab" onClick={() => setTab('content')}>{t('detail.content')}</button>
+          className="mc-tab" onClick={() => withViewTransition(() => setTab('content'))}>{t('detail.content')}</button>
         <button type="button" role="tab" aria-selected={tab === 'minutes'} data-active={tab === 'minutes'}
-          className="mc-tab" onClick={() => setTab('minutes')}>{t('detail.minutes') || '纪要'}</button>
+          className="mc-tab" onClick={() => withViewTransition(() => setTab('minutes'))}>{t('detail.minutes') || '纪要'}</button>
         {tab === 'minutes' ? <span className="mc-tab-hint">点击预览进入编辑</span> : null}
       </div>
 
@@ -1635,13 +1687,24 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
           <input className="mc-input" autoFocus value={findQuery} placeholder={t('detail.findPlaceholder')}
             onChange={(event) => setFindQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') { event.preventDefault(); stepFind(event.shiftKey ? -1 : 1) }
-              if (event.key === 'Escape') { event.preventDefault(); setFindOpen(false) }
+              if (event.key === 'Enter') {
+                if (event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return
+                event.preventDefault(); stepFind(event.shiftKey ? -1 : 1)
+              }
+              if (event.key === 'Escape') { event.preventDefault(); withViewTransition(() => setFindOpen(false)) }
             }} />
           <span className="mc-find-count">{finding ? '…' : findMatches.length ? `${findIndex + 1}/${findMatches.length}` : '0'}</span>
           <button type="button" className="mc-button mc-button-small" onClick={() => stepFind(-1)} disabled={!findMatches.length}>↑</button>
           <button type="button" className="mc-button mc-button-small" onClick={() => stepFind(1)} disabled={!findMatches.length}>↓</button>
-          <button type="button" className="mc-icon-button" onClick={() => setFindOpen(false)} aria-label="关闭">×</button>
+          <button type="button" className="mc-icon-button" onClick={() => withViewTransition(() => setFindOpen(false))} aria-label="关闭">×</button>
+        </div>
+      ) : null}
+
+      {hardError ? (
+        <div className="mc-detail-failed" role="alert">
+          <strong>{t('detail.error')}</strong>
+          <span>{error}</span>
+          <button type="button" className="mc-button mc-button-small" onClick={() => { setError(''); load(false) }}>{t('common.retry')}</button>
         </div>
       ) : null}
 
@@ -1654,7 +1717,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
       ) : null}
 
       <div className="mc-detail-body" data-inspector={tab === 'content' && showInspector ? 'true' : 'false'}
-        data-tab={tab}>
+        data-tab={tab} style={hardError ? { display: 'none' } : undefined}>
         <div className="mc-main-col" data-stage-layout={stageLayout} data-tab={tab}
           style={tab === 'content' && stageFullscreen ? (stageLayout === 'side'
               ? { gridTemplateColumns: `${(stageRatio * 100).toFixed(3)}% 8px minmax(0, 1fr)`, gridTemplateRows: 'minmax(0, 1fr)' }
@@ -1754,6 +1817,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
                         query={findOpen && findQuery.trim() ? findQuery : ''}
                         actions={rowActions}
                         quoteHits={hits} quoteKey={quoteKey}
+                        quoteBusy={quoteBusy}
                         sentenceQuoted={sentenceQuoteByRow.has(index)} />
                     )
                   })}
@@ -1959,6 +2023,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
           </aside> : null}
         </div>
 
+      <Presence open={optionsOpen}>
       {optionsOpen ? (
         <RetranscribeDialog
           t={t}
@@ -1968,7 +2033,9 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
           onDone={() => load(true)}
         />
       ) : null}
+      </Presence>
 
+      <Presence open={captureOpen}>
       {captureOpen ? (
         <ScreenCaptureDialog
           t={t}
@@ -1977,7 +2044,9 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
           onDone={() => load(true)}
         />
       ) : null}
+      </Presence>
 
+      <Presence open={Boolean(exportData)}>
       {exportData ? (
         <Dialog open onOpenChange={(next) => { if (!next) setExportData(null) }} label="导出"
           className="mc-modal" closeOnOutside={false}>
@@ -1987,7 +2056,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
           </div>
           <pre className="mc-export-text">{exportData.markdown || ''}</pre>
           <div className="mc-modal-actions">
-              <button type="button" className="mc-button" onClick={() => navigator.clipboard?.writeText(exportData.markdown || '').catch(() => {})}>复制全文</button>
+              <button type="button" className="mc-button" onClick={() => copyTranscriptText(exportData.markdown || '', '已复制全文')}>复制全文</button>
               <button type="button" className="mc-button" onClick={downloadMarkdown}>下载 Markdown</button>
               <a className="mc-button" href={exportZipUrl(sessionId)}>下载 ZIP</a>
               <a className="mc-button" href={exportFormatUrl(sessionId, 'srt')}>下载 SRT</a>
@@ -1997,7 +2066,9 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
           </div>
         </Dialog>
       ) : null}
+      </Presence>
 
+      <Presence open={Boolean(lightbox?.list?.length)}>
       {lightbox?.list?.length ? (() => {
         const shot = lightbox.list[lightbox.index] || lightbox.list[0]
         return (
@@ -2021,7 +2092,9 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
           </Dialog>
         )
       })() : null}
+      </Presence>
 
+      <Presence open={Boolean(confirm)}>
       {confirm ? (
         <ConfirmDialog
           open
@@ -2037,6 +2110,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
           }}
         />
       ) : null}
+      </Presence>
 
       {quoteSelection && quoteBarPos ? (
         <div className="mc-quote-selectbar" role="toolbar" aria-label="选区操作"
@@ -2102,7 +2176,7 @@ function transcriptTextNodes(text, query, quoteHits) {
 // 一行转写。播放进度每秒更新数次、motion 分数每 0.5 秒一条、后台轮询还一直在换 detail
 // 对象：不把行单独 memo 住，一次重渲染就要逐行 diff 整个列表，长记录会直接把渲染进程拖死。
 const TranscriptRow = React.memo(function TranscriptRow({
-  row, index, playing, speaker, heading, query, actions, quoteHits, quoteKey, sentenceQuoted
+  row, index, playing, speaker, heading, query, actions, quoteHits, quoteKey, sentenceQuoted, quoteBusy = false
 }) {
   const pressRef = React.useRef(null)
   const hasQuote = Boolean(sentenceQuoted || (quoteHits && quoteHits.length))
@@ -2137,6 +2211,7 @@ const TranscriptRow = React.memo(function TranscriptRow({
           {transcriptTextNodes(row.text, query, quoteHits)}
         </span>
         <button type="button" className="mc-quote-btn" aria-pressed={sentenceQuoted ? 'true' : 'false'}
+          disabled={quoteBusy}
           aria-label={sentenceQuoted ? '取消收藏这句' : '收藏这句'}
           title={sentenceQuoted ? '已收藏 · 点击取消' : hasQuote ? '本句已有片段金句 · 点击收藏整句' : '收藏这句'}
           onClick={(event) => { event.stopPropagation(); actions.toggleQuote(row, index) }}
@@ -2151,7 +2226,7 @@ const TranscriptRow = React.memo(function TranscriptRow({
   prev.row === next.row && prev.playing === next.playing && prev.heading === next.heading
   && prev.speaker === next.speaker && prev.query === next.query && prev.actions === next.actions
   && prev.index === next.index && prev.quoteKey === next.quoteKey
-  && prev.sentenceQuoted === next.sentenceQuoted
+  && prev.sentenceQuoted === next.sentenceQuoted && prev.quoteBusy === next.quoteBusy
 ))
 
 function LivePreview({ sessionId, path, count, max, latest }) {
@@ -2363,12 +2438,17 @@ function PlayerScrubber({
     if (!enabled || !Number.isFinite(value)) return
     const ratio = clamp(value / total)
     setDraft(ratio)
+    setHover(ratio)
     // 交给原生 range 处理点击/拖动的坐标：浏览器自己知道点在了哪里，
     // 不再依赖 pointerdown / pointerup 的 clientX（Electron 里曾出现点位丢失）。
     onSeek(startAt + value)
   }
-  function finishDrag() {
+  function finishDrag(event) {
     setDragging(false)
+    // Keep the bubble/slider where the pointer was released instead of
+    // falling back to the hover position from before the drag started.
+    if (event && Number.isFinite(event.clientX) && event.pointerType !== 'touch') setHover(ratioAt(event.clientX))
+    else if (event?.type === 'blur') setHover(null)
     setDraft(null)
   }
   return (
@@ -2382,6 +2462,7 @@ function PlayerScrubber({
           const ratio = ratioAt(event.clientX)
           setDragging(true)
           setDraft(ratio)
+          setHover(ratio)
           onSeek(timeAt(ratio))
           return
         }
@@ -2648,6 +2729,8 @@ function MediaPane({
   const [paused, setPaused] = React.useState(true)
   const [buffering, setBuffering] = React.useState(false)
   const [stalled, setStalled] = React.useState(false)
+  const [vodBuffering, setVodBuffering] = React.useState(false)
+  const [vodError, setVodError] = React.useState('')
   const [watchdogRebuilds, setWatchdogRebuilds] = React.useState(0)
   const userPausedRef = React.useRef(false)
   const lastMediaTimeRef = React.useRef(-1)
@@ -2954,7 +3037,7 @@ function MediaPane({
             onSeeked={() => setBuffering(false)}
             onCanPlay={() => setBuffering(false)}
             onError={() => { if (nativeMode) setHlsError('failed') }} />
-          {paused && !hlsError && !busy ? (
+          {!hlsError && !busy ? (
             <span className="mc-media-play-hint" aria-hidden="true">▶</span>
           ) : null}
           {busy ? <span className="mc-media-spinner" aria-hidden="true" /> : null}
@@ -3014,17 +3097,48 @@ function MediaPane({
   }
 
   if (mediaPath) {
+    const vodProps = {
+      onWaiting: () => setVodBuffering(true),
+      onStalled: () => setVodBuffering(true),
+      onSeeking: () => setVodBuffering(true),
+      onPlaying: () => setVodBuffering(false),
+      onCanPlay: () => setVodBuffering(false),
+      onSeeked: () => setVodBuffering(false),
+      onLoadStart: () => { setVodError(''); setVodBuffering(true) },
+      onError: (event) => {
+        setVodBuffering(false)
+        setVodError(event.currentTarget?.error?.message || '')
+      }
+    }
+    const retryVod = () => {
+      const node = mediaRef.current
+      setVodError('')
+      setVodBuffering(true)
+      try { node?.load?.() } catch {}
+      node?.play?.().catch?.(() => {})
+    }
     return (
-      <div className={compact ? 'mc-media is-compact' : 'mc-media'}>
-        {isAudio ? (
-          <audio ref={mediaRef} className="mc-audio" preload="metadata"
-            src={fileUrl(sessionId, mediaPath)}
-            onTimeUpdate={(event) => onTime(Number(event.currentTarget.currentTime) || 0)} />
-        ) : (
-          <video ref={mediaRef} className="mc-player" playsInline preload="metadata"
-            src={fileUrl(sessionId, mediaPath)}
-            onTimeUpdate={(event) => onTime(Number(event.currentTarget.currentTime) || 0)} />
-        )}
+      <div className={compact ? 'mc-media is-compact' : 'mc-media'} data-vod-state={vodError ? 'error' : vodBuffering ? 'loading' : 'ready'}>
+        <div className="mc-vod-stage">
+          {isAudio ? (
+            <audio ref={mediaRef} className="mc-audio" preload="metadata"
+              src={fileUrl(sessionId, mediaPath)} {...vodProps}
+              onTimeUpdate={(event) => onTime(Number(event.currentTarget.currentTime) || 0)} />
+          ) : (
+            <video ref={mediaRef} className="mc-player" playsInline preload="metadata"
+              src={fileUrl(sessionId, mediaPath)} {...vodProps}
+              onTimeUpdate={(event) => onTime(Number(event.currentTarget.currentTime) || 0)} />
+          )}
+          {vodBuffering && !vodError ? <span className="mc-media-spinner" aria-hidden="true" /> : null}
+          {vodBuffering && !vodError ? <span className="mc-media-status" role="status">正在缓冲…</span> : null}
+          {vodError ? (
+            <div className="mc-media-overlay mc-media-fail" role="alert">
+              <strong>媒体加载失败</strong>
+              <span>{vodError || '文件可能已被移动、损坏或格式不受支持。'}</span>
+              <button type="button" className="mc-button mc-button-small" onClick={retryVod}>重试</button>
+            </div>
+          ) : null}
+        </div>
         <PlayerBar mediaRef={mediaRef} live={false} isVideo={!isAudio} t={t}
           marks={marks} shots={shots} hits={hits} onSeek={onSeek}
           stageFullscreen={stageFullscreen} stageLayout={stageLayout}

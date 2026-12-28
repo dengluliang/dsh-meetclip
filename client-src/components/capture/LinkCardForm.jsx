@@ -76,10 +76,11 @@ function previewMeta(preview, t) {
  * 「＋ → 链接卡片」表单：粘贴任意链接（公众号文章、普通网页、飞书文档），
  * 先预读标题/站点/摘要，确认后由 Host 读正文并写会摘卡片；读不到正文时仍可仅登记链接。
  */
-export function LinkCardForm({ t, onClose, onCreated, initialUrl = '' }) {
+export function LinkCardForm({ t, onClose, onCreated, initialUrl = '', onBusyChange }) {
   const [url, setUrl] = React.useState(initialUrl)
   const [title, setTitle] = React.useState('')
   const [busy, setBusy] = React.useState('')
+  React.useEffect(() => { onBusyChange?.(Boolean(busy)) }, [busy, onBusyChange])
   const [error, setError] = React.useState('')
   const [hint, setHint] = React.useState('')
   const [preview, setPreview] = React.useState(null)
@@ -214,7 +215,8 @@ export function LinkCardForm({ t, onClose, onCreated, initialUrl = '' }) {
               changeUrl(link)
             }
           }}
-          placeholder="https://mp.weixin.qq.com/s/… · https://example.com/article" spellCheck={false} autoFocus />
+          placeholder="https://mp.weixin.qq.com/s/… · https://example.com/article" spellCheck={false} autoFocus
+          aria-invalid={error ? 'true' : undefined} aria-describedby={error ? 'mc-link-card-error' : undefined} />
       </label>
 
       {previewing ? <div className="mc-inline-note" role="status">{t('home.doc.previewing')}</div> : null}
@@ -286,7 +288,7 @@ export function LinkCardForm({ t, onClose, onCreated, initialUrl = '' }) {
       {feishuUrl ? <FeishuJobPanel job={feishu.status?.job} actions={feishu.actions} /> : null}
 
       {pending ? <div className="mc-inline-note" role="status">{busy === 'link' ? t('home.doc.linking') : t('home.doc.reading')}</div> : null}
-      {error ? <div className="mc-error-text" role="alert">{error}{hint ? `：${hint}` : ''}</div> : null}
+      {error ? <div className="mc-error-text" role="alert" id="mc-link-card-error">{error}{hint ? `：${hint}` : ''}</div> : null}
 
       <div className="mc-modal-actions">
         <button type="button" className="mc-button" disabled={pending} onClick={onClose}>{t('new.cancel')}</button>

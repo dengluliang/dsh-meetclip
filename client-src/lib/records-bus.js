@@ -25,6 +25,7 @@ let state = { sessions: [], loading: true, error: '', focus: null }
 let timer = null
 let inFlight = null
 let focusSeq = 0
+let generation = 0
 
 function publish(next) {
   state = next
@@ -65,17 +66,30 @@ function stopPolling() {
 export function refreshRecords({ quiet = true } = {}) {
   if (inFlight) return inFlight
   if (!quiet) publish({ ...state, loading: true })
-  inFlight = (async () => {
+  const myGeneration = generation
+  const run = (async () => {
     try {
       const rows = await listSessions()
+      if (myGeneration !== generation) return
       publish({ ...state, sessions: Array.isArray(rows) ? rows : [], loading: false, error: '' })
     } catch (failure) {
+      if (myGeneration !== generation) return
       publish({ ...state, loading: false, error: failure?.message || String(failure) })
     } finally {
-      inFlight = null
+      if (inFlight === run) inFlight = null
     }
   })()
+  inFlight = run
   return inFlight
+}
+
+/** 切换资料空间：立即丢弃上一个空间的列表、错误与定位目标，
+ *  并让旧空间在途的请求结果失效（generation 校验）。 */
+export function resetRecords() {
+  generation += 1
+  inFlight = null
+  publish({ sessions: [], loading: true, error: '', focus: null })
+  if (listeners.size) refreshRecords({ quiet: false })
 }
 
 /**
@@ -101,6 +115,7 @@ export function clearFocus() {
 /** 测试与非浏览器环境用：把轮询定时器停掉，别把进程挂住。 */
 export function __resetRecordsForTest() {
   stopPolling()
+  generation += 1
   inFlight = null
   listeners.clear()
   state = { sessions: [], loading: true, error: '', focus: null }

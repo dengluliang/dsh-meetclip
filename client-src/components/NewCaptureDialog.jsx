@@ -23,6 +23,7 @@ const AUTO_PREVIEW_DELAY = 400
 const AUTO_PREVIEW_CONCURRENCY = 3
 
 export function NewCaptureDialog({ t, onClose, onCreated, onSubmitted, statusData, initialUrl = '', initialUrls = null, initialKind = '' }) {
+  const [busy, setBusy] = React.useState(false)
   const [kind, setKind] = React.useState(() => {
     if (initialKind) return initialKind
     // 一组链接只可能是批量视频：直接落在「视频链接」表单上。
@@ -81,6 +82,7 @@ export function NewCaptureDialog({ t, onClose, onCreated, onSubmitted, statusDat
 
   function handleKeyDown(event) {
     if (event.key !== 'Enter' || event.shiftKey) return
+    if (event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return
     const target = event.target
     const tag = target?.tagName
     if (!(tag === 'INPUT' || target?.isContentEditable)) return
@@ -91,8 +93,8 @@ export function NewCaptureDialog({ t, onClose, onCreated, onSubmitted, statusDat
   }
 
   return (
-    <Dialog open onOpenChange={(next) => { if (!next) onClose?.() }} label={t('new.title')}
-      className="mc-modal mc-new-modal" closeOnOutside={false}
+    <Dialog open onOpenChange={(next) => { if (!next && !busy) onClose?.() }} label={t('new.title')}
+      className="mc-modal mc-new-modal" closeOnOutside={false} dismissOnEscape={!busy}
       contentProps={{ onKeyDown: handleKeyDown }}>
       <div className="mc-modal-head">
           <div className="mc-new-tabs" role="tablist">
@@ -103,7 +105,7 @@ export function NewCaptureDialog({ t, onClose, onCreated, onSubmitted, statusDat
               </button>
             ))}
           </div>
-          <button type="button" className="mc-icon-button" onClick={onClose} aria-label={t('new.close')}>×</button>
+          <button type="button" className="mc-icon-button" disabled={busy} onClick={onClose} aria-label={t('new.close')}>×</button>
         </div>
 
         <div className="mc-new-body">
@@ -120,30 +122,31 @@ export function NewCaptureDialog({ t, onClose, onCreated, onSubmitted, statusDat
             <div className="mc-notice" data-tone="info">已有 {health.active} 个任务在运行，新任务会排队；直播轮到后才开始采集。</div>
           ) : null}
           <div hidden={kind !== 'launch'}>
-            <LaunchForm t={t} health={health} initialUrl={kind === 'launch' ? initialUrl : ''} onClose={onClose} onCreated={onCreated} />
+            <LaunchForm t={t} health={health} initialUrl={kind === 'launch' ? initialUrl : ''} onClose={onClose} onCreated={onCreated} onBusyChange={setBusy} />
           </div>
           <div hidden={kind !== 'video'}>
             <VideoForm t={t} options={options} initialUrl={kind === 'video' ? initialUrl : ''}
               initialText={kind === 'video' && initialUrls?.length ? initialUrls.join('\n') : ''}
-              onClose={onClose} onCreated={onCreated} onSubmitted={onSubmitted} />
+              onClose={onClose} onCreated={onCreated} onSubmitted={onSubmitted} onBusyChange={setBusy} />
           </div>
           <div hidden={kind !== 'meeting'}>
-            <MeetingForm t={t} options={options} optionsError={optionsError} onClose={onClose} onCreated={onCreated} />
+            <MeetingForm t={t} options={options} optionsError={optionsError} onClose={onClose} onCreated={onCreated} onBusyChange={setBusy} />
           </div>
           <div hidden={kind !== 'doc'}>
-            <LinkCardForm t={t} initialUrl={kind === 'doc' ? initialUrl : ''} onClose={onClose} onCreated={onCreated} />
+            <LinkCardForm t={t} initialUrl={kind === 'doc' ? initialUrl : ''} onClose={onClose} onCreated={onCreated} onBusyChange={setBusy} />
           </div>
       </div>
     </Dialog>
   )
 }
 
-export function LaunchForm({ t, health, initialUrl = '', onClose, onCreated }) {
+export function LaunchForm({ t, health, initialUrl = '', onClose, onCreated, onBusyChange }) {
   const [url, setUrl] = React.useState(initialUrl)
   const [result, setResult] = React.useState(null)
   const [checking, setChecking] = React.useState(false)
   const [error, setError] = React.useState('')
   const [submitting, setSubmitting] = React.useState(false)
+  React.useEffect(() => { onBusyChange?.(submitting) }, [submitting, onBusyChange])
   const [createdId, setCreatedId] = React.useState('')
   const [checkNonce, setCheckNonce] = React.useState(0)
 
@@ -192,22 +195,42 @@ export function LaunchForm({ t, health, initialUrl = '', onClose, onCreated }) {
     }
   }
 
-  const canSubmit = Boolean(result?.ok) && !checking && !submitting && health?.depsReady !== false
+  // The record already exists after a failed start; retrying must resume that
+  // record instead of creating a second one.
+  async function startExisting() {
+    if (!createdId) return
+    setSubmitting(true)
+    setError('')
+    try {
+      await startSession(createdId)
+      onCreated?.(createdId)
+      onClose()
+    } catch (failure) {
+      setError(`${failure?.message || failure}（记录已创建，可在列表中打开）`)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const canSubmit = Boolean(result?.ok) && !checking && !submitting && !createdId && health?.depsReady !== false
 
   return (
     <div className="mc-new-form">
       <p className="mc-card-text">{t('new.launchHint')}</p>
       <label className="mc-form-row">
         <span>{t('new.url')}</span>
-        <input className="mc-input" value={url} onChange={(event) => setUrl(event.target.value)}
-          placeholder="https://live.bilibili.com/… 或 https://live.douyin.com/…" spellCheck={false} autoFocus />
+        <input className="mc-input" value={url} onChange={(event) => { setUrl(event.target.value); setError('') }}
+          placeholder="https://live.bilibili.com/… 或 https://live.douyin.com/…" spellCheck={false} autoFocus
+          aria-invalid={error ? 'true' : undefined} aria-describedby={error ? 'mc-launch-error' : undefined} />
       </label>
 
       {checking ? <div className="mc-inline-note">{t('new.checking')}</div> : null}
       {error ? (
         <div className="mc-error-row">
-          <span className="mc-error-text" role="alert">{error}</span>
-          <button type="button" className="mc-button mc-button-small" onClick={() => setCheckNonce((value) => value + 1)}>重试预检</button>
+          <span className="mc-error-text" role="alert" id="mc-launch-error">{error}</span>
+          {createdId ? null : (
+            <button type="button" className="mc-button mc-button-small" onClick={() => setCheckNonce((value) => value + 1)}>重试预检</button>
+          )}
         </div>
       ) : null}
 
@@ -231,20 +254,27 @@ export function LaunchForm({ t, health, initialUrl = '', onClose, onCreated }) {
       {createdId ? <div className="mc-inline-note">{t('new.openRecord')}：{createdId}</div> : null}
 
       <div className="mc-modal-actions">
-        <button type="button" className="mc-button" onClick={onClose}>{t('new.cancel')}</button>
-        <button type="button" className="mc-button" data-variant="primary" data-new-submit="true" disabled={!canSubmit} onClick={submit}>
-          {submitting ? t('new.checking') : t('new.start')}
-        </button>
+        <button type="button" className="mc-button" disabled={submitting} onClick={onClose}>{t('new.cancel')}</button>
+        {createdId ? (
+          <button type="button" className="mc-button" data-variant="primary" data-new-submit="true" disabled={submitting} onClick={startExisting}>
+            {submitting ? t('new.checking') : '重试启动采集'}
+          </button>
+        ) : (
+          <button type="button" className="mc-button" data-variant="primary" data-new-submit="true" disabled={!canSubmit} onClick={submit}>
+            {submitting ? t('new.checking') : t('new.start')}
+          </button>
+        )}
       </div>
     </div>
   )
 }
 
-export function VideoForm({ t, options, initialUrl = '', initialText = '', batch = null, onClose, onCreated, onSubmitted }) {
+export function VideoForm({ t, options, initialUrl = '', initialText = '', batch = null, onClose, onCreated, onSubmitted, onBusyChange }) {
   // initialText 是一批链接：填进表单就等于用户已经决定了，直接进自动预读队列。
   const [text, setText] = React.useState(initialText || initialUrl)
   const [entries, setEntries] = React.useState([])
   const [submitting, setSubmitting] = React.useState(false)
+  React.useEffect(() => { onBusyChange?.(submitting) }, [submitting, onBusyChange])
   const [error, setError] = React.useState('')
   const [result, setResult] = React.useState(null)
   const [lastCreated, setLastCreated] = React.useState(null)
@@ -266,12 +296,20 @@ export function VideoForm({ t, options, initialUrl = '', initialText = '', batch
 
   React.useEffect(() => {
     const rows = parsed.accepted.slice(0, MAX_BATCH_LINKS)
-    setEntries((current) => rows.map((row) => {
-      const existing = current.find((entry) => entry.url === row.url)
-      return existing
-        ? { ...existing, platform: row.platform }
-        : { url: row.url, platform: row.platform, loading: false, preview: null, existing: null, failure: null, error: '', mode: 'auto', trackId: '' }
-    }))
+    setEntries((current) => {
+      const nextUrls = new Set(rows.map((row) => row.url))
+      // Removing a card must also clear its preview dedupe marker so pasting
+      // the same URL back schedules a fresh preview instead of staying bare.
+      for (const entry of current) {
+        if (!nextUrls.has(entry.url)) startedRef.current.delete(entry.url)
+      }
+      return rows.map((row) => {
+        const existing = current.find((entry) => entry.url === row.url)
+        return existing
+          ? { ...existing, platform: row.platform }
+          : { url: row.url, platform: row.platform, loading: false, preview: null, existing: null, failure: null, error: '', mode: 'auto', trackId: '' }
+      })
+    })
   }, [parsed])
 
   // 贴进来/改完链接就自动预读；删掉的链接会从 started 里摘掉，重新贴回来还能再跑。
@@ -493,7 +531,7 @@ export function VideoForm({ t, options, initialUrl = '', initialText = '', batch
       ) : null}
 
       <div className="mc-modal-actions">
-        <button type="button" className="mc-button" onClick={lastCreated ? finish : onClose}>
+        <button type="button" className="mc-button" disabled={submitting} onClick={lastCreated ? finish : onClose}>
           {lastCreated ? t('new.finish') : result ? t('new.close') : t('new.cancel')}
         </button>
         <button type="button" className="mc-button" data-variant="primary" data-new-submit="true" disabled={!canSubmit} onClick={() => submit()}>
@@ -558,7 +596,7 @@ function VideoEntry({ t, entry, onRemove, onChangeTrack, onChangeMode, onPreview
   )
 }
 
-export function MeetingForm({ t, options, optionsError, initialFile = null, initialFiles = null, onClose, onCreated }) {
+export function MeetingForm({ t, options, optionsError, initialFile = null, initialFiles = null, onClose, onCreated, onBusyChange }) {
   const [files, setFiles] = React.useState(() => initialMeetingFiles(initialFiles, initialFile))
   const [title, setTitle] = React.useState(() => {
     const initial = initialMeetingFiles(initialFiles, initialFile)
@@ -570,6 +608,7 @@ export function MeetingForm({ t, options, optionsError, initialFile = null, init
   const [dragging, setDragging] = React.useState(false)
   const [notice, setNotice] = React.useState('')
   const [submitting, setSubmitting] = React.useState(false)
+  React.useEffect(() => { onBusyChange?.(submitting) }, [submitting, onBusyChange])
   const [error, setError] = React.useState('')
   const [result, setResult] = React.useState(null)
 
@@ -831,7 +870,7 @@ export function MeetingForm({ t, options, optionsError, initialFile = null, init
       ) : null}
 
       <div className="mc-modal-actions">
-        <button type="button" className="mc-button" onClick={onClose}>{t('new.cancel')}</button>
+        <button type="button" className="mc-button" disabled={submitting} onClick={onClose}>{t('new.cancel')}</button>
         <button type="button" className="mc-button" data-variant="primary" data-new-submit="true"
           disabled={!canSubmit} onClick={submit}>
           {submitting

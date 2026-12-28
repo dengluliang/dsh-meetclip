@@ -7,6 +7,8 @@ import {
   FloatingFocusManager, FloatingOverlay, useDismiss, useFloating, useInteractions, useRole
 } from '@floating-ui/react'
 import { useReducedMotion } from './motion.js'
+import { PresenceContext } from './presence.jsx'
+import { resolveRestore } from './focus-restore.js'
 
 /* ------------------------------------------------------------------ */
 /* Dialog — one floating-layer implementation for every MeetClip modal */
@@ -17,16 +19,19 @@ export function Dialog({
   initialFocus, closeOnOutside = true, dismissOnEscape = true, labelledBy, describedBy,
   contentProps = {}
 }) {
+  const presenceExiting = React.useContext(PresenceContext)
+  const isOpen = Boolean(open) && !presenceExiting
   const reduced = useReducedMotion()
   const exitDuration = reduced ? 0 : 160
-  const [mounted, setMounted] = React.useState(open)
+  const [mounted, setMounted] = React.useState(isOpen)
   // Start as closed so a Dialog that is conditionally mounted with open=true
   // still captures the trigger before FloatingFocusManager moves focus in.
   const previousOpenRef = React.useRef(false)
   const previousFocusRef = React.useRef(null)
+  const previousFallbackFocusRef = React.useRef(null)
   const dialogRef = React.useRef(null)
-  const openRef = React.useRef(open)
-  openRef.current = open
+  const openRef = React.useRef(isOpen)
+  openRef.current = isOpen
 
   // Capture the opener before FloatingFocusManager moves focus into the dialog.
   // The dialog content mounts on the render after `open` turns true.
@@ -34,60 +39,74 @@ export function Dialog({
   // dialog whose first control uses autoFocus records an element inside the
   // dialog as its opener and focus cannot return to the real trigger.
   React.useInsertionEffect(() => {
-    if (open && !previousOpenRef.current) {
+    if (isOpen && !previousOpenRef.current) {
       const active = document.activeElement
       previousFocusRef.current = active && active !== document.body ? active : null
+      let fallback = null
+      if (active && active !== document.body) {
+        const menuHost = active.closest?.('[data-mc-menu-trigger]')
+        if (menuHost) {
+          fallback = document.querySelector(`[data-mc-menu-trigger="${menuHost.getAttribute('data-mc-menu-trigger')}"]`)
+        }
+        const restoreHost = active.closest?.('[data-mc-restore-id]')
+        if (restoreHost) fallback = resolveRestore(restoreHost.getAttribute('data-mc-restore-id')) || fallback
+      }
+      previousFallbackFocusRef.current = fallback
     }
-    previousOpenRef.current = open
-  }, [open])
+    previousOpenRef.current = isOpen
+  }, [isOpen])
+
+  const restoreOpener = () => {
+    const primary = previousFocusRef.current
+    const fallback = previousFallbackFocusRef.current
+    const target = primary?.isConnected ? primary : (fallback?.isConnected ? fallback : null)
+    if (!target) return false
+    if (!document.activeElement || document.activeElement === document.body) {
+      target.focus?.()
+      return true
+    }
+    return false
+  }
 
   React.useEffect(() => {
-    if (open) return undefined
-    const target = previousFocusRef.current
-    if (!target) return undefined
-    const restore = () => {
-      if (target.isConnected && (!document.activeElement || document.activeElement === document.body)) {
-        target.focus?.()
-      }
-    }
-    const timers = [0, 40, 90].map((delay) => setTimeout(restore, delay))
+    if (isOpen) return undefined
+    if (!previousFocusRef.current && !previousFallbackFocusRef.current) return undefined
+    const timers = [0, 40, 90, 160].map((delay) => setTimeout(restoreOpener, delay))
     return () => timers.forEach((timer) => clearTimeout(timer))
-  }, [open])
+  }, [isOpen])
 
   // An exit animation keeps the old dialog focused for its duration. Once the
   // content actually unmounts, focus falls to body; restore the opener then.
   React.useEffect(() => {
-    if (open || mounted) return
-    const target = previousFocusRef.current
-    if (target?.isConnected && (!document.activeElement || document.activeElement === document.body)) {
-      target.focus?.()
-    }
-  }, [open, mounted])
+    if (isOpen || mounted) return
+    restoreOpener()
+  }, [isOpen, mounted])
 
   // Conditional mounts (the business screens render <Dialog open> only while
   // visible) never observe open flipping to false. Restore focus on unmount
   // instead; persistent dialogs have already restored via the effect above.
   React.useEffect(() => () => {
     if (!openRef.current) return undefined
-    const target = previousFocusRef.current
-    if (!target?.isConnected) return undefined
     const timer = setTimeout(() => {
-      if (!document.activeElement || document.activeElement === document.body) target.focus?.()
+      const primary = previousFocusRef.current
+      const fallback = previousFallbackFocusRef.current
+      const target = primary?.isConnected ? primary : (fallback?.isConnected ? fallback : null)
+      if (target && (!document.activeElement || document.activeElement === document.body)) target.focus?.()
     }, 0)
     return () => clearTimeout(timer)
   }, [])
 
   React.useEffect(() => {
-    if (open) {
+    if (isOpen) {
       setMounted(true)
       return undefined
     }
     if (!mounted) return undefined
     const timer = setTimeout(() => setMounted(false), exitDuration)
     return () => clearTimeout(timer)
-  }, [open, mounted, exitDuration])
+  }, [isOpen, mounted, exitDuration])
 
-  const { refs, context } = useFloating({ open, onOpenChange })
+  const { refs, context } = useFloating({ open: isOpen, onOpenChange })
   const dismiss = useDismiss(context, { outsidePress: false, escapeKey: dismissOnEscape })
   const role = useRole(context, { role: 'dialog' })
   const { getFloatingProps } = useInteractions([dismiss, role])
@@ -99,7 +118,7 @@ export function Dialog({
   // FloatingFocusManager normally handles this. Keep a late fallback so a modal
   // opened from a closing Radix menu still lands its focus inside the new layer.
   React.useEffect(() => {
-    if (!open || !mounted) return undefined
+    if (!isOpen || !mounted) return undefined
     const focusInside = () => {
       const root = dialogRef.current
       if (!root || root.contains(document.activeElement)) return
@@ -112,7 +131,7 @@ export function Dialog({
     }
     const timers = [60, 220].map((delay) => setTimeout(focusInside, delay))
     return () => timers.forEach((timer) => clearTimeout(timer))
-  }, [open, mounted, initialFocus])
+  }, [isOpen, mounted, initialFocus])
 
   if (!mounted) return null
 
@@ -136,16 +155,16 @@ export function Dialog({
     <FloatingOverlay
       lockScroll
       className={`mc-ui-overlay ${overlayClassName}`}
-      data-state={open ? 'open' : 'closed'}
+      data-state={isOpen ? 'open' : 'closed'}
       onMouseDown={(event) => {
-        if (open && closeOnOutside && event.target === event.currentTarget) onOpenChange(false)
+        if (isOpen && closeOnOutside && event.target === event.currentTarget) onOpenChange(false)
       }}
     >
       <FloatingFocusManager context={context} modal initialFocus={initialFocus}>
         <div
           ref={setDialogNode}
           className={`mc-ui-dialog ${className}`}
-          data-state={open ? 'open' : 'closed'}
+          data-state={isOpen ? 'open' : 'closed'}
           aria-modal="true"
           aria-label={label}
           aria-labelledby={labelledBy}
