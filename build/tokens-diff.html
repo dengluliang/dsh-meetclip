@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>会摘 · 尺度归并 改前 / 改后</title>
+<style>
+  :root {
+    --ink: #1d1d1f;
+    --ink-2: #5c5c61;
+    --ink-3: #8e8e93;
+    --paper: #f6f5f2;
+    --card: #fff;
+    --line: rgba(0, 0, 0, .09);
+    --warn: #c58a20;
+    --ok: #2f9d62;
+    --mono: "SF Mono", ui-monospace, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: #f2f2f4; --ink-2: #b9b9be; --ink-3: #83838a;
+      --paper: #17171a; --card: #1e1e22; --line: rgba(255, 255, 255, .12);
+      --warn: #e0ab52; --ok: #58c58d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 32px 56px;
+    background: var(--paper); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+    font-size: 13px; line-height: 1.6;
+  }
+  h1 { margin: 0 0 4px; font-size: 24px; font-weight: 600; letter-spacing: -.01em; }
+  .sub { margin: 0 0 24px; color: var(--ink-3); font-size: 12px; }
+  h2 { margin: 40px 0 12px; font-size: 15px; font-weight: 600; }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .stat {
+    padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card);
+  }
+  .stat b { display: block; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+  .stat span { display: block; margin-top: 2px; color: var(--ink-3); font-size: 11px; }
+  .stat em { font-style: normal; color: var(--ok); }
+
+  table { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 12px; }
+  th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  th { color: var(--ink-3); font-weight: 500; font-size: 11px; }
+  td code { font-family: var(--mono); font-size: 11px; }
+
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+  figure { margin: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--card); }
+  figcaption {
+    display: flex; align-items: center; gap: 6px;
+    padding: 8px 12px; border-bottom: 1px solid var(--line);
+    font-size: 11px; color: var(--ink-3);
+  }
+  figcaption b { color: var(--ink); font-weight: 600; font-size: 12px; }
+  figure img { display: block; width: 100%; }
+  .badge-before { color: var(--warn); }
+  .badge-after { color: var(--ok); }
+
+  .note {
+    margin-top: 14px; padding: 12px 14px; border-radius: 12px;
+    border: 1px solid var(--line); background: var(--card); color: var(--ink-2); font-size: 12px;
+  }
+  .note code { font-family: var(--mono); font-size: 11px; }
+  .note b { color: var(--ink); }
+</style>
+</head>
+<body>
+  <h1>尺度归并 · 改前 / 改后</h1>
+  <p class="sub">同一份组件、同样的假数据，只有字号 / 间距 / 层级换了取值。左边是改前，右边是改后。</p>
+
+  <div class="stats">
+    <div class="stat"><b>26 → <em>7</em></b><span>字号取值 → token（481 处声明）</span></div>
+    <div class="stat"><b>24 → <em>6</em></b><span>≤32px 间距数值 → token（1204 处）</span></div>
+    <div class="stat"><b>30 → <em>6</em></b><span>z-index 取值 → 层级（53 处声明）</span></div>
+    <div class="stat"><b>848 → <em>849</em> KB</b><span>client.js（token 名比裸 px 长，体积持平）</span></div>
+  </div>
+
+  <h2>新尺度的取值</h2>
+  <table>
+    <tr><th style="width:88px">类别</th><th>取值</th><th>吸收掉的旧值</th></tr>
+    <tr>
+      <td>字号</td>
+      <td><code>2xs 10 / xs 11 / sm 12 / md 13 / lg 15 / xl 18 / 2xl 24</code></td>
+      <td>9, 9.5, 10, 10.5, 11, 11.5, 12, 12.5, 13, 13.5, 14, 14.5, 15, 15.5, 16, 17, 17.5, 18, 19, 20, 21, 22, 26, 27, 30<br>装饰性大数字 34 / 44 / 58 / 74 保留</td>
+    </tr>
+    <tr>
+      <td>间距</td>
+      <td><code>hair 2 / 4 / 8 / 12 / 16 / 24</code></td>
+      <td>1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 25, 26, 28, 30, 32</td>
+    </tr>
+    <tr>
+      <td>层级</td>
+      <td><code>base 0 / dock 30 / toast 40 / popover 50 / modal 60 / critical 70</code></td>
+      <td>0, 1, 2, 3, 6, 20, 30, 31, 35, 40, 50, 60, 70, 80, 85, 90, 100, 110, 220, 260, 1000</td>
+    </tr>
+  </table>
+  <div class="note">
+    <b>故意没动的两处：</b>首页散落与卡包那套层级（<code>3/4/5/8/10/12/15/18/20/25/65</code>，共 20 处）按约定不碰；
+    负间距（<code>-1</code> 到 <code>-31px</code>，25 处）是刻意的重叠对齐，不在栅格里。
+  </div>
+
+  <h2>设置页</h2>
+  <div class="pair">
+    <figure>
+      <figcaption><span class="badge-before">改前</span><b>设置 → 模型</b>字号 12.5 / 11 / 10.5 混排</figcaption>
+      <img src="token-shots/before/settings-preview.png" alt="改前·设置页" />
+    </figure>
+    <figure>
+      <figcaption><span class="badge-after">改后</span><b>设置 → 模型</b>行距由 token 统一</figcaption>
+      <img src="token-shots/after/settings-preview.png" alt="改后·设置页" />
+    </figure>
+  </div>
+
+  <h2>记录详情（转写 + 侧栏）</h2>
+  <div class="pair">
+    <figure>
+      <figcaption><span class="badge-before">改前</span><b>详情</b>正文 11.5、时间码 11</figcaption>
+      <img src="token-shots/before/detail-preview.png" alt="改前·详情页" />
+    </figure>
+    <figure>
+      <figcaption><span class="badge-after">改后</span><b>详情</b>正文 12、时间码 11</figcaption>
+      <img src="token-shots/after/detail-preview.png" alt="改后·详情页" />
+    </figure>
+  </div>
+
+  <h2>设置 → 备份</h2>
+  <div class="pair">
+    <figure>
+      <figcaption><span class="badge-before">改前</span><b>备份</b></figcaption>
+      <img src="token-shots/before/backup-preview.png" alt="改前·备份" />
+    </figure>
+    <figure>
+      <figcaption><span class="badge-after">改后</span><b>备份</b></figcaption>
+      <img src="token-shots/after/backup-preview.png" alt="改后·备份" />
+    </figure>
+  </div>
+
+  <h2>会议纪要（卡片 + 结论 + 待办）</h2>
+  <div class="pair">
+    <figure>
+      <figcaption><span class="badge-before">改前</span><b>纪要卡片</b></figcaption>
+      <img src="token-shots/before/notes-preview.png" alt="改前·纪要" />
+    </figure>
+    <figure>
+      <figcaption><span class="badge-after">改后</span><b>纪要卡片</b></figcaption>
+      <img src="token-shots/after/notes-preview.png" alt="改后·纪要" />
+    </figure>
+  </div>
+
+  <h2>资料空间管理</h2>
+  <div class="pair">
+    <figure>
+      <figcaption><span class="badge-before">改前</span><b>资料空间</b></figcaption>
+      <img src="token-shots/before/libraries-preview.png" alt="改前·资料空间" />
+    </figure>
+    <figure>
+      <figcaption><span class="badge-after">改后</span><b>资料空间</b></figcaption>
+      <img src="token-shots/after/libraries-preview.png" alt="改后·资料空间" />
+    </figure>
+  </div>
+</body>
+</html>
