@@ -2,6 +2,7 @@ import { build } from 'esbuild'
 import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { CLIENT_EXTERNALS } from './client-externals.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..')
@@ -28,7 +29,11 @@ const shared = {
   format: 'cjs',
   platform: 'browser',
   target: 'es2020',
-  external: ['react'],
+  // DSH's shared module table provides these ids (ui-react row). Keep both
+  // React and ReactDOM external: bundling a second ReactDOM would duplicate
+  // ~100 KB gzip and break the single-instance assumption used by portals and
+  // the unified interaction runtime.
+  external: CLIENT_EXTERNALS,
   loader: { '.css': 'text' },
   jsxFactory: 'React.createElement',
   jsxFragment: 'React.Fragment',
