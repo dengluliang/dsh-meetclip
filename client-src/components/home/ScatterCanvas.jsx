@@ -8,6 +8,7 @@ import { buildLayout, entryKey, nudgeOutOf, SCATTER_GAP } from './scatter-layout
 import { hitTestPackTarget, PACK_ARM_DELAY_MS } from './pack-model.js'
 import { centerOn, fitToBounds, frameHome, nudgeIntoView, screenRectOf, screenToWorld } from './scatter-camera.js'
 import { reducedMotion, stageSize, stageRect as readStageRect, useScatterCamera } from './useScatterCamera.js'
+import { useShortcut } from '../../interaction/shortcuts.js'
 
 const LAYOUT_KEY = 'meetclip.scatter.layout.v2'
 const CAMERA_KEY = 'meetclip.scatter.cam.v1'
@@ -361,22 +362,15 @@ export function ScatterCanvas({
     })
   }, [layout, visibleEntries])
 
-  React.useEffect(() => {
-    if (!drag) return undefined
-    const onKey = (event) => {
-      if (event.key !== 'Escape' || packBusyRef.current) return
-      if (armTimerRef.current) clearTimeout(armTimerRef.current)
-      armTimerRef.current = null
-      resetDragVisual(dragRef.current?.key)
-      dragRef.current = null
-      setDrag(null)
-    }
-    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('keydown', onKey)
-      return () => window.removeEventListener('keydown', onKey)
-    }
-    return undefined
-  }, [drag])
+  useShortcut((event) => {
+    if (event.key !== 'Escape' || packBusyRef.current) return false
+    if (armTimerRef.current) clearTimeout(armTimerRef.current)
+    armTimerRef.current = null
+    resetDragVisual(dragRef.current?.key)
+    dragRef.current = null
+    setDrag(null)
+    return true
+  }, { enabled: Boolean(drag), order: 50 })
 
   React.useEffect(() => () => {
     if (armTimerRef.current) clearTimeout(armTimerRef.current)

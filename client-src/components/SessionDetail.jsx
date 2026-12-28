@@ -20,6 +20,7 @@ import { MinutesNotesPanel } from './MinutesNotesPanel.jsx'
 import { SpeakersPanel } from './SpeakersPanel.jsx'
 import { ContextMenuOverlay as ContextMenu, Menu, useContextMenu } from '../interaction/menu.jsx'
 import { ConfirmDialog, Dialog } from '../interaction/dialog.jsx'
+import { useShortcut } from '../interaction/shortcuts.js'
 import { notify } from '../interaction/runtime.js'
 import { copyImageFromUrl } from '../lib/clipboard-image.js'
 import {
@@ -532,8 +533,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     if (match && typeof match.ts === 'number') seek(match.ts)
   }, [findMatches, findIndex])
 
-  React.useEffect(() => {
-    function onKey(event) {
+  useShortcut((event) => {
       const target = event.target
       const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' ||
         target.tagName === 'SELECT' || target.isContentEditable)
@@ -544,7 +544,7 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
           event.preventDefault()
           setLightbox(null)
           setFindOpen(false)
-          return
+          return true
         }
       }
       // 灯箱里 ⌘C 直接复制当前这张截图：发布会现场大多是「空格放大 → ⌘C → 粘进文档」，
@@ -552,9 +552,9 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !typing && event.key.toLowerCase() === 'c' && lightbox?.list?.length) {
         event.preventDefault()
         copyShots([lightbox.list[lightbox.index] || lightbox.list[0]])
-        return
+        return true
       }
-      if (!inside || typing) return
+      if (!inside || typing) return false
       if (lightbox?.list?.length > 1 && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
         event.preventDefault()
         const delta = event.key === 'ArrowRight' ? 1 : -1
@@ -562,20 +562,22 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
           ...current,
           index: (current.index + delta + current.list.length) % current.list.length
         } : current)
-        return
+        return true
       }
       const modifier = event.metaKey || event.ctrlKey
       if (modifier && event.altKey && event.key.toLowerCase() === 'i') {
         event.preventDefault()
         setShowInspector((value) => !value)
+        return true
       } else if (event.key === ' ' && target.closest('.mc-shots') && selectedShots.size > 0) {
         const first = shots.find((shot) => selectedShots.has(shot.id))
         if (first) {
           event.preventDefault()
           setLightbox({ list: shots.filter((item) => selectedShots.has(item.id)), index: 0 })
+          return true
         }
       } else if (event.key === ' ' && !target.closest('button,select,a')) {
-        if (!mediaRef.current) return
+        if (!mediaRef.current) return false
         event.preventDefault()
         if (mediaRef.current.paused) {
           mediaRef.current.play?.().catch(() => {})
@@ -584,19 +586,20 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
           mediaRef.current.pause?.()
           showToast('已暂停画面')
         }
+        return true
       } else if (modifier && event.key.toLowerCase() === 'f') {
-        if (tab !== 'content') return
+        if (tab !== 'content') return false
         event.preventDefault()
         openFind()
+        return true
       } else if (modifier && event.key.toLowerCase() === 'g') {
-        if (tab !== 'content') return
+        if (tab !== 'content') return false
         event.preventDefault()
         stepFind(event.shiftKey ? -1 : 1)
+        return true
       }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  })
+    return false
+  }, { order: 30 })
 
   const view = detail || summary || {}
   const kind = view.kind || 'live'

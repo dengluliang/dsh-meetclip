@@ -10,6 +10,7 @@ import {
 import { SessionDetail } from './SessionDetail.jsx'
 import { ContextMenuOverlay as ContextMenu, useContextMenu } from '../interaction/menu.jsx'
 import { ConfirmDialog } from '../interaction/dialog.jsx'
+import { useShortcut } from '../interaction/shortcuts.js'
 import { notify } from '../interaction/runtime.js'
 
 const FILTERS = ['all', 'live', 'link_video', 'meeting']
@@ -336,28 +337,28 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
     return items
   }
 
-  React.useEffect(() => {
-    function onKey(event) {
-      const active = document.activeElement
-      if (!active || !active.closest('.mc-side') || active.closest('.mc-detail')) return
-      if (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable) return
-      if (event.key === 'Delete' || event.key === 'Backspace') {
-        if (!chosen.length) return
-        event.preventDefault()
-        askDelete(chosen)
-      } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'c') {
-        if (!chosen.length) return
-        event.preventDefault()
-        copyInfo(chosen)
-      } else if (event.key === 'Enter') {
-        if (chosen.length !== 1) return
-        event.preventDefault()
-        startRename(chosen[0])
-      }
+  useShortcut((event) => {
+    const active = document.activeElement
+    if (!active || !active.closest('.mc-side') || active.closest('.mc-detail')) return false
+    if (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable) return false
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      if (!chosen.length) return false
+      event.preventDefault()
+      askDelete(chosen)
+      return true
+    } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'c') {
+      if (!chosen.length) return false
+      event.preventDefault()
+      copyInfo(chosen)
+      return true
+    } else if (event.key === 'Enter') {
+      if (chosen.length !== 1) return false
+      event.preventDefault()
+      startRename(chosen[0])
+      return true
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  })
+    return false
+  }, { order: 20 })
 
   async function startEngine() {
     setStarting(true)

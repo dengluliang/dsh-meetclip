@@ -16,6 +16,7 @@ import { HelpDialog } from './HelpDialog.jsx'
 import { closeSettings, getSettingsRequest, subscribeSettings } from '../lib/settings-bus.js'
 import { notify } from '../interaction/runtime.js'
 import { Dialog } from '../interaction/dialog.jsx'
+import { useShortcut } from '../interaction/shortcuts.js'
 
 export function Panel({ t }) {
   const [data, setData] = React.useState(null)
@@ -135,26 +136,21 @@ export function Panel({ t }) {
     }
   }, [libraryBusy])
 
-  React.useEffect(() => {
-    function onKey(event) {
-      const modifier = event.metaKey || event.ctrlKey
-      if (modifier && (event.key.toLowerCase() === 'k' || (event.shiftKey && event.key.toLowerCase() === 'f'))) {
-        const root = document.querySelector('.mc-root')
-        const active = document.activeElement
-        // 页面没焦点或焦点在会摘面板里时接管；焦点在输入框/别的面板时让给它们。
-        const idle = !active || active === document.body || active === document.documentElement
-        const inside = root && active && root.contains(active)
-        const typing = active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName || '')
-        if ((idle || inside) && !(inside && typing)) {
-          event.preventDefault()
-          setSearchQuery('')
-          setSearchOpen(true)
-        }
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  useShortcut((event) => {
+    const modifier = event.metaKey || event.ctrlKey
+    if (!(modifier && (event.key.toLowerCase() === 'k' || (event.shiftKey && event.key.toLowerCase() === 'f')))) return false
+    const root = document.querySelector('.mc-root')
+    const active = document.activeElement
+    // 页面没焦点或焦点在会摘面板里时接管；焦点在输入框/别的面板时让给它们。
+    const idle = !active || active === document.body || active === document.documentElement
+    const inside = root && active && root.contains(active)
+    const typing = active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName || '')
+    if (!((idle || inside) && !(inside && typing))) return false
+    event.preventDefault()
+    setSearchQuery('')
+    setSearchOpen(true)
+    return true
+  }, { order: 10 })
 
   const setupBlocked = Boolean(data) && !signal.restarting && (
     setupMode || data.env?.ready === false ||

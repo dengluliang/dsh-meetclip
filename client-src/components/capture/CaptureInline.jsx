@@ -2,6 +2,7 @@ import { deps, listSessions, meetingOptions } from '../../lib/api.js'
 import { LaunchForm, MeetingForm, VideoForm } from '../NewCaptureDialog.jsx'
 import { LinkCardForm } from './LinkCardForm.jsx'
 import { openSettings } from '../../lib/settings-bus.js'
+import { useShortcut } from '../../interaction/shortcuts.js'
 
 const TITLES = {
   launch: ['发布会直播', '粘贴直播间链接，预检通过后开始采集'],
@@ -118,15 +119,12 @@ export function CaptureInline({ t, type = 'launch', url = '', file = null, files
     }
   }, [type])
 
-  React.useEffect(() => {
-    function onKey(event) {
-      if (event.key !== 'Escape') return
-      event.stopPropagation()
-      onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  useShortcut((event) => {
+    if (event.key !== 'Escape') return false
+    event.stopPropagation()
+    onClose()
+    return true
+  }, { order: 40 })
 
   const [title, subtitle] = TITLES[type] || TITLES.launch
 

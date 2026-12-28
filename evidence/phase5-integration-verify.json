@@ -1,0 +1,14 @@
+{
+  "generatedAt": "2026-12-28T09:34:23.652Z",
+  "passed": 7,
+  "checks": [
+    "shortcut registry: ⌘K opens SearchSurface",
+    "shortcut registry: Enter starts inline rename in the list",
+    "shortcut registry: Delete opens the delete confirmation",
+    "shortcut registry: ⌘C copies the selected record",
+    "shortcut registry: ⌘F opens the detail find bar",
+    "shortcut registry: Esc closes the inline capture panel",
+    "no browser runtime errors"
+  ],
+  "errors": []
+}

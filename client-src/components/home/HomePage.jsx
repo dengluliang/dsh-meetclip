@@ -1,5 +1,4 @@
 import { addPackMembers, boardImageUrl, boardImages, createPack, createStickyNote, deleteBoardImage, deletePack, deleteStickyNote, fileUrl, homeFeed, listCards, openExternal, pickFile, removePackMembers, renamePack, renameSession, reorderPackMembers, stickyNotes, syncCards, updateStickyNote, uploadBoardImage } from '../../lib/api.js'
-import NumberFlow from '@number-flow/react'
 import { clock, dateTime, kindInfo, statusText } from '../../lib/format.js'
 import { FEED_PAGE_SIZE, feedPageExhausted, mergeFeedPage } from '../../lib/feed-paging.js'
 import { NoteEditor } from './NoteEditor.jsx'
@@ -17,7 +16,7 @@ import { MAX_MEETING_FILES, filesFromPaths, mergeMeetingFiles } from '../../lib/
 import { ContextMenuOverlay as ContextMenu, Menu, useContextMenu } from '../../interaction/menu.jsx'
 import { ConfirmDialog } from '../../interaction/dialog.jsx'
 import { useClipboardLink } from './useClipboardLink.js'
-import { useReducedMotion } from '../../interaction/motion.js'
+import { AnimatedNumber } from '../../interaction/AnimatedNumber.jsx'
 import { CARD_FILTERS, RECORD_FILTERS } from '../../lib/kinds.js'
 import { cancelLink, cancelSession, deleteDocCard, deleteMark, deleteSession, deleteSessions, retryLink, revealRecord } from '../../lib/api.js'
 import { openCardAgentDraft, sendPromptToAgent } from '../../lib/agent.js'
@@ -270,7 +269,6 @@ function Hero({ stats, items = [], t, onFilter, onOpenRecord, onCaptureCreated, 
   const [capture, setCapture] = React.useState(null)
   const [pickingFile, setPickingFile] = React.useState(false)
   const [sending, setSending] = React.useState(false)
-  const reduced = useReducedMotion()
   const now = new Date()
   const weekdays = '日一二三四五六'
   const hours = stats?.duration ? (stats.duration / 3600).toFixed(1) : '0'
@@ -354,9 +352,9 @@ function Hero({ stats, items = [], t, onFilter, onOpenRecord, onCaptureCreated, 
         {library?.name ? <span className="mc-home-library"> {library.name}</span> : null}
       </p>
       <h1 className="mc-home-headline">
-        你留下了 <b className="mc-home-serif"><NumberFlow value={totalValue} animated={!reduced} locales="zh-CN" format={{ useGrouping: false }} /></b> 段现场，共 <b className="mc-home-serif"><NumberFlow value={hoursValue} animated={!reduced} locales="zh-CN" format={{ minimumFractionDigits: 1, maximumFractionDigits: 1 }} /></b> 小时。
+        你留下了 <b className="mc-home-serif"><AnimatedNumber value={totalValue} format={{ useGrouping: false }} /></b> 段现场，共 <b className="mc-home-serif"><AnimatedNumber value={hoursValue} format={{ minimumFractionDigits: 1, maximumFractionDigits: 1 }} /></b> 小时。
         <br />
-        本周新增 <b><NumberFlow value={weekValue} animated={!reduced} locales="zh-CN" format={{ useGrouping: false }} /></b> 条
+        本周新增 <b><AnimatedNumber value={weekValue} format={{ useGrouping: false }} /></b> 条
         {activeCount ? <>，<button type="button" className="mc-home-alert-link"
           title={activeTarget
             ? `打开${activeItems.length > 1 ? '最近一条' : '这条'}进行中的记录：${activeTarget.title || activeTarget.id}`

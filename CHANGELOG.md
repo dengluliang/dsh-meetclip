@@ -7,7 +7,16 @@
 - 设置：**设置 → 会摘**
 - 后端是原 macOS 会摘的 fork，基线与改动见 [backend/UPSTREAM.md](backend/UPSTREAM.md)
 
-## 未发布 · 金句收藏
+## 0.9.33 交互层重构与左侧栏入口
+
+发布日期：2026-12-28。
+
+- 交互层重构（Phase 0–5）：统一 Dialog / ConfirmDialog / Popover / Menu / ContextMenu / Tooltip / notify / SearchSurface / SortableStack 与 motion token；通知、菜单、弹窗、全局搜索、卡包重排全部迁入统一层，旧 `.mc-modal-layer`、自研 toast/菜单/搜索壳删除。
+- 左侧栏入口：`sidebar.panellist` 注册「会摘 MeetClip」图标入口（order 20），与 `main` 的 `meetclip` 面板对应；设置页仍在 `settings.section`。
+- 交互收口：卡包成员支持指针拖动与键盘重排，首页数字使用 NumberFlow，减弱动态下停止动画/位移；剩余业务快捷键统一收进交互层 `useShortcut` 注册表；架构守卫测试禁止业务文件直接写 modal、window keydown、第二份 Toaster 或直接引原语库。
+- 验证：Node 测试、四套真实 Chrome 验收与 render smoke 通过；详见 `docs/INTERACTION-V2-PHASE5.md`。
+
+### 金句收藏
 
 - 转写里可以收藏整句或拖选片段（支持跨行）；右键菜单、行尾书签和选区浮条三种入口。金句页签按时间列出，可点回原句，取消收藏可撤销；旧「标记」在同一页签只读保留。
 - 新增 `quotes` 表和 `/api/sessions/{id}/quotes`、`/api/quotes` 接口；金句存原文快照 + 时间，不存 `transcripts.id`，转写重写后按空白/标点/bigram/最近时间重锚。首页金句流、搜索（「金句」字段）、记录 @ 卡片、AI 纪要 prompt 与笔记投影、备份 zip 都带上金句；新增只读 Agent 工具 `meetclip_quotes`。

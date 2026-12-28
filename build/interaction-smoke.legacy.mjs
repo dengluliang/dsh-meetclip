@@ -1,3 +1,6 @@
+// RETIRED in Phase 5: this react-test-renderer + hand-written DOM shim cannot
+// host Radix/Dialog effects. It is kept for historical reference only.
+// Current browser coverage: interaction-layer-smoke, phase2/3/4/5-integration-smoke.
 import fs from 'node:fs'
 import vm from 'node:vm'
 import { createRequire } from 'node:module'
