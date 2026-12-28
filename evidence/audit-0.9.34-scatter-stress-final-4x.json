@@ -3,39 +3,39 @@
     "60": {
       "cards": 60,
       "rendered": 62,
-      "readyMs": 966,
+      "readyMs": 955,
       "loadFrames": {
-        "frames": 34,
+        "frames": 35,
         "medianGapMs": 16.7,
-        "p95GapMs": 133.2,
-        "maxGapMs": 150.1,
+        "p95GapMs": 99.9,
+        "maxGapMs": 166.7,
         "over33ms": 5
       },
       "feedFrames": {
         "frames": 2,
-        "medianGapMs": 66.6,
-        "p95GapMs": 66.6,
-        "maxGapMs": 66.6,
-        "over33ms": 1
+        "medianGapMs": 50.1,
+        "p95GapMs": 50.1,
+        "maxGapMs": 50.1,
+        "over33ms": 2
       },
       "scatterFrames": {
-        "frames": 30,
+        "frames": 31,
         "medianGapMs": 16.7,
-        "p95GapMs": 33.3,
-        "maxGapMs": 33.3,
-        "over33ms": 2
+        "p95GapMs": 16.7,
+        "maxGapMs": 16.7,
+        "over33ms": 0
       }
     },
     "500": {
       "cards": 500,
       "rendered": 143,
-      "readyMs": 683,
+      "readyMs": 665,
       "loadFrames": {
-        "frames": 26,
+        "frames": 33,
         "medianGapMs": 16.7,
-        "p95GapMs": 50.1,
-        "maxGapMs": 100,
-        "over33ms": 8
+        "p95GapMs": 33.3,
+        "maxGapMs": 83.3,
+        "over33ms": 2
       },
       "feedFrames": {
         "frames": 2,
@@ -45,11 +45,11 @@
         "over33ms": 2
       },
       "scatterFrames": {
-        "frames": 23,
+        "frames": 29,
         "medianGapMs": 16.7,
-        "p95GapMs": 50,
-        "maxGapMs": 50,
-        "over33ms": 6
+        "p95GapMs": 33.3,
+        "maxGapMs": 33.3,
+        "over33ms": 3
       }
     }
   },

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import { performance } from 'node:perf_hooks'
 import {
   SCATTER_GAP,
@@ -107,4 +108,10 @@ test('500 张卡片带图钉/手动位置仍零重叠，新增卡片不挪动固
   pinnedKeys.forEach((key, index) => {
     assert.deepEqual(added.positions[key], before[index], `图钉卡 ${key} 被挪动了`)
   })
+})
+
+test('散落墙按 8 张一批渐进挂载，避免 24 张批次在 4× CPU 下的长帧回退', () => {
+  const source = readFileSync(new URL('../client-src/components/home/ScatterCanvas.jsx', import.meta.url), 'utf8')
+  assert.match(source, /React\.useState\(8\)/)
+  assert.match(source, /setPaintLimit\(\(value\) => Math\.min\(value \+ 8, renderEntries\.length\)\)/)
 })

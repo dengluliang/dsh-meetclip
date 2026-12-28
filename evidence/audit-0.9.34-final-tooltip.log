@@ -1,5 +1,5 @@
   ok  viewport-leave: closed state plays mcuiFadeOut 0.1s ({"present":true,"state":"closed","anim":"mcuiFadeOut","dur":"0.1s"})
-  ok  viewport-leave: tooltip unmounts after exit animation (141ms after observing closed)
+  ok  viewport-leave: tooltip unmounts after exit animation (140ms after observing closed)
   ok  in-viewport single synthetic move: Radix grace area waits for another pointermove (still delayed-open)
   ok  in-viewport leave: closed state plays mcuiFadeOut
   ok  in-viewport leave: tooltip unmounts after exit animation

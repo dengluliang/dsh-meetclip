@@ -903,12 +903,13 @@ export function ScatterCanvas({
   }, [visibleEntries, layout, cam, stageBox.w, stageBox.h, viewEpoch])
   // Mount cards progressively so a 500-card wall does not sit in one long
   // React commit; each batch lands inside a frame with culling keeping the
-  // offscreen subtrees out entirely.
-  const [paintLimit, setPaintLimit] = React.useState(24)
+  // offscreen subtrees out entirely. Eight cards keeps a 4x-throttled commit
+  // close to one frame; 24 produced measurable 50ms frame gaps.
+  const [paintLimit, setPaintLimit] = React.useState(8)
   React.useEffect(() => {
     if (paintLimit >= renderEntries.length) return undefined
     const timer = setTimeout(() => {
-      setPaintLimit((value) => Math.min(value + 24, renderEntries.length))
+      setPaintLimit((value) => Math.min(value + 8, renderEntries.length))
     }, 16)
     return () => clearTimeout(timer)
   }, [paintLimit, renderEntries.length])

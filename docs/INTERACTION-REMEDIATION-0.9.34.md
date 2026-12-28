@@ -4,8 +4,8 @@
 
 ## 验证汇总
 
-- 构建：`node build/build-client.mjs` 通过（client.js 1,141,157 字节；主入口+按需 chunk 1,361,937 字节；client.settings.js 220,780 字节）。
-- Node 测试：`node --test tests/*.test.mjs`：521/521 通过。
+- 构建：`node build/build-client.mjs` 通过（client.js 1,141,155 字节；主入口+按需 chunk 1,361,935 字节；client.settings.js 220,780 字节）。
+- Node 测试：`node --test tests/*.test.mjs`：522/522 通过。
 - 渲染冒烟：`node build/render-smoke.mjs` 通过。
 - 交互层验收：`node build/interaction-layer-smoke.mjs --no-build`：PASS 23 checks。
 - 浏览器审计：focus / close / state / residual / undo / pack-drag / hidden / view-motion / tooltip(12/12) / exit-timing(22/22) 全部通过；见「浏览器证据文件」。
@@ -59,7 +59,7 @@
 ### E
 | ID | 状态 | 处理与证据 |
 | --- | --- | --- |
-| E1 | 已修复·缓解 | 视口裁剪 + 24 张渐进挂载 + content-visibility + 合成层 + 布局缓存；最终 500 张 4× scatter P95 50ms（6 帧>33ms），1× P95 16.8ms（0 帧>33ms）；残余见性能节 |
+| E1 | 已修复·缓解 | 视口裁剪 + 8 张渐进挂载 + content-visibility + 合成层 + 布局缓存；最终 500 张 4× scatter P95 33.3ms（3 帧>33ms），1× P95 16.8ms（0–1 帧>33ms）；残余见性能节 |
 | E2 | 已修复·实测 | 指针拖拽中 Esc 取消排序：顺序 a,b,c 保持不变 |
 | E3 | 已修复 | 网格拖动抬起：缩放、半透明、手柄过渡 |
 | E4 | 已修复 | 散落拖拽用 WAAPI lift（rotate/scale，scatter-lift 单测）；卡包热区 glow/hint Presence 进出场；is-pack-sealing 样式已补 |
@@ -135,18 +135,18 @@
 
 - 最终 benchmark（`build/interaction-benchmark.mjs`，4× CPU throttle，同机；`evidence/final-performance.json` 对比 `evidence/baseline-performance.json`）：
   - 首页就绪中位数 89 → 90ms（p95 100 → 99ms，噪声内）。
-  - 搜索打开 34.7 → 26.1ms、帮助打开 35.7 → 25.6ms、切记录 27.7 → 24.2ms。
-  - 搜索/帮助关闭 8.6/7.2 → 19.3/17.0ms：关闭指标现在包含退场动画首帧（数据落定约 6ms），与 baseline 的立即卸载不可直接比较；记录→首页 37 → 49.7ms。
-  - 性能门槛此前已由用户明确放行，关闭耗时与包体不再作为阻塞条件；本轮交互打开与详情/记录切换保持在基线同量级或更快。
+  - 搜索打开 34.7 → 25.3ms、帮助打开 35.7 → 25.5ms、切记录 27.7 → 35.5ms。
+  - 搜索/帮助关闭 8.6/7.2 → 17.8/17.1ms：关闭指标现在包含退场动画首帧（数据落定约 6ms），与 baseline 的立即卸载不可直接比较；记录→首页 37 → 49.5ms。
+  - 性能门槛此前已由用户明确放行，关闭耗时与包体不再作为阻塞条件；打开仍快于 baseline，记录/首页切换因保留两视图与活动门控而略慢。
 - 最终散落墙压力（`evidence/audit-0.9.34-scatter-stress-final-4x.json` / `-1x.json`）：
-  - 4× CPU：500 张仅挂载 143 张，scatter 帧间隔 P95 50ms、6 帧 >33ms；60 张 P95 33.3ms、2 帧 >33ms。
-  - 1× CPU：500 张 scatter P95 16.8ms、0 帧 >33ms；60 张 P95 16.7ms、0 帧 >33ms。
-  - E1 残余：500 张首次布局/挂载在 4× 下仍有长帧；本轮未做 Worker 或进一步虚拟化。
+  - 4× CPU：500 张仅挂载 143 张，scatter 帧间隔 P95 33.3ms、3 帧 >33ms；60 张 P95 16.7ms、0 帧 >33ms。
+  - 1× CPU：500 张 scatter P95 16.8ms、0–1 帧 >33ms（实测波动）；60 张 P95 16.7ms、0 帧 >33ms。
+  - E1 残余：500 张在 4× 下 scatter 仍有 3 帧 >33ms（24 张/批时为 6 帧，已降为 8 张/批）；首次加载 over33 从 8 帧降到 2 帧；未做 Worker 或进一步虚拟化。
 - 性能证据文件：`evidence/final-performance.json`、`evidence/baseline-performance.json`、`evidence/audit-0.9.34-scatter-stress-final-4x.json`、`evidence/audit-0.9.34-scatter-stress-final-1x.json`。
 
 ## 浏览器证据文件
 
-- Node 521 项：`evidence/audit-0.9.34-final-node-tests.log`
+- Node 522 项：`evidence/audit-0.9.34-final-node-tests.log`
 - 构建/渲染：`evidence/audit-0.9.34-final-build.log`、`evidence/audit-0.9.34-final-render.log`
 - 交互层夹具 23 项：`evidence/interaction-layer-verify.json`、`evidence/audit-0.9.34-final-layer.log`
 - 焦点回弹/Esc 层级：`evidence/audit-0.9.34-final-focus.log`
@@ -160,7 +160,7 @@
 
 ## 明确残余与未覆盖
 
-- E1：500 张冷启动/落位在 4× CPU 下仍有 6 帧 >33ms；1× 已无 >33ms。交互功能通过，状态为「已修复·缓解」；性能门槛此前已由用户放行。
+- E1：500 张在 4× CPU 下 scatter 仍有 3 帧 >33ms（原 6 帧）；1× 为 0–1 帧。交互功能通过，状态为「已修复·缓解」；性能门槛此前已由用户放行。
 - C4：首次打开完全没有缓存的记录仍显示骨架（带退场）；复开或预取过的记录不再闪骨架。
 - 中文输入法保护是代码级修复，未在真实 macOS 输入法中复测。
 - 真实 DSH WebView 中的焦点管理、屏幕阅读器、触屏和 120Hz 显示器行为未实机复测；已在隔离 Chrome 夹具与真实组件预览中验证。
