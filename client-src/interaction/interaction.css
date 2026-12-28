@@ -125,6 +125,35 @@
   transform-origin: center;
 }
 .mc-ui-dialog[data-state="closed"] { pointer-events: none; animation: mcuiDialogOut 0.16s ease both; }
+/* Legacy visual variants hosted by the unified Dialog. They keep their old
+   content/layout classes; only the shell geometry that the unified base would
+   otherwise override is restated with higher specificity. */
+.mc-ui-dialog.mc-modal { width: min(760px, 100%); max-height: min(76vh, 720px); }
+.mc-ui-dialog.mc-new-modal { width: min(900px, 100%); max-height: min(86vh, 860px); }
+.mc-ui-dialog.mc-event-editor { width: min(560px, 100%); }
+.mc-ui-dialog.mc-capture-dialog { width: min(480px, 100%); }
+.mc-ui-dialog.mc-confirm { width: min(420px, 100%); }
+.mc-ui-dialog.mc-help-dialog { width: min(720px, 100%); max-height: min(84vh, 760px); padding: 0; overflow: hidden; }
+.mc-ui-dialog.mc-settings-dialog { width: min(1060px, 100%); max-height: min(88vh, 880px); padding: 0; overflow: hidden; }
+.mc-ui-dialog.mc-lib-modal { width: min(620px, 100%); max-height: min(82vh, 760px); gap: 0; padding: 0; overflow: hidden; }
+.mc-ui-dialog.mc-pack-modal { width: min(980px, calc(100vw - 48px)); max-height: min(88vh, 900px); }
+.mc-ui-dialog.mc-batch-modal { width: min(680px, calc(100vw - 48px)); max-height: min(78vh, 760px); }
+.mc-ui-dialog.mc-batch-modal.is-appending { width: min(900px, calc(100vw - 48px)); max-height: min(86vh, 880px); }
+.mc-ui-dialog.mc-lightbox {
+  width: auto; max-width: min(1100px, 94vw); max-height: 90vh; padding: 0;
+  border: 0; border-radius: 0; background: transparent; box-shadow: none; overflow: visible;
+}
+.mc-ui-dialog--confirm { width: min(430px, 100%); padding: 22px 24px 20px; display: flex; flex-direction: column; gap: 16px; }
+.mc-ui-confirm-body { display: flex; align-items: flex-start; gap: 14px; }
+.mc-ui-confirm-icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px; background: var(--fill); color: var(--ink-2); }
+.mc-ui-confirm-icon[data-danger="true"] { background: var(--error-wash); color: var(--error); }
+.mc-ui-confirm-title { margin: 0; color: var(--ink); font-size: 16px; font-weight: 600; line-height: 1.4; letter-spacing: -0.01em; }
+.mc-ui-confirm-desc { margin: 6px 0 0; color: var(--ink-2); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.mc-ui-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .mc-ui-dialog.mc-pack-modal { width: calc(100vw - 20px); max-height: 90vh; }
+  .mc-ui-dialog.mc-batch-modal.is-appending { width: calc(100vw - 20px); max-height: 90vh; }
+}
 .mc-ui-overlay--search { align-items: flex-start; padding-top: 10vh; }
 .mc-ui-search-dialog { display: flex; flex-direction: column; width: min(680px, 100%); max-height: min(76vh, 670px); overflow: hidden; padding: 0; border-radius: 22px; }
 .mc-ui-command { display: flex; flex-direction: column; flex: 1; min-height: 0; }

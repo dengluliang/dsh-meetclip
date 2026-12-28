@@ -10,11 +10,24 @@ import { translator } from '../client-src/lib/i18n.js'
 import { Panel } from '../client-src/components/Panel.jsx'
 import { InteractionHost } from '../client-src/interaction/host.jsx'
 import { Settings } from '../client-src/components/Settings.jsx'
+import { SettingsDialog } from '../client-src/components/SettingsDialog.jsx'
 import { SetupWizard } from '../client-src/components/SetupWizard.jsx'
 import { SetupProgressCards } from '../client-src/components/home/SetupProgressCards.jsx'
 import { LaunchForm, VideoForm } from '../client-src/components/NewCaptureDialog.jsx'
 import { DocCardForm } from '../client-src/components/capture/DocCardForm.jsx'
 import { SessionDetail } from '../client-src/components/SessionDetail.jsx'
+import { PackOverlay } from '../client-src/components/home/PackOverlay.jsx'
+import { BatchOverlay } from '../client-src/components/home/BatchOverlay.jsx'
+
+// The preview bundles everything; Panel still loads settings through the
+// host's require.async contract. Provide the same named exports for the
+// settings-dialog scene so the real Deferred → SettingsDialog path is testable.
+const previewRequire = () => { throw new Error('unexpected require in preview') }
+previewRequire.async = async (spec) => {
+  if (spec === './client.settings.js') return { Settings, SettingsDialog, SetupWizard }
+  throw new Error(`unknown preview chunk: ${spec}`)
+}
+globalThis.require = previewRequire
 
 const style = document.createElement('style')
 // Mirror the production entry: the main bundle installs every stylesheet and
@@ -197,6 +210,19 @@ globalThis.fetch = async (url, options = {}) => {
     })
   }
   if (target.includes('/api/precheck')) return json({ ok: false, status: 'unreachable', code: 'bilibili_live_blocked', message: 'B站接口暂时拒绝了这次查询（风控/频率限制）。请稍后重试；登录 B站可降低触发概率。', action: { id: 'bilibili_login', label: '扫码登录 B站', platform: 'bilibili' }, detail: 'code=-352 request blocked' })
+  if (target.includes('/api/search')) {
+    return json({
+      total: 2, has_more: false,
+      counts: { all: 2, live: 1, meeting: 1, link_video: 0, mark: 0, note: 0 },
+      results: [
+        { kind: 'live', id: 'session:s1', title: '小鹏科技日 · 精华回放', snippet: '发布会精华：IRON 机器人、飞行汽车与新一代智驾。', date: 1793000000, field: '转写', field_label: '转写', match_count: 2, target: { session_id: 's1' } },
+        { kind: 'meeting', id: 'session:s2', title: '产品周会 · 预算评审', snippet: '确认了预算缺口，补齐预算表与时间线。', date: 1792900000, field: '笔记', field_label: '笔记', match_count: 1, target: { session_id: 's2' } }
+      ]
+    })
+  }
+  if (target.includes('/api/sessions/s-login/export')) {
+    return json({ markdown: '# 这条 B站视频\n\n导出内容测试' })
+  }
   if (target.includes('/api/sessions/s-login')) return json(record)
   if (target.includes('/api/sessions')) return json([record])
   return json({})
@@ -260,6 +286,28 @@ function recordScene() {
   return frame(<div style={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto' }}><SessionDetail sessionId="s-login" summary={record} t={t} backendStopped={false} onBackendRefresh={() => {}} onChanged={() => {}} onDeleted={() => {}} onCreated={() => {}} /></div>)
 }
 
+function PackScene() {
+  const [open, setOpen] = React.useState(false)
+  const pack = { id: 'pack-demo', title: '测试卡包', members: [], created_at: 1793000000, updated_at: 1793000000 }
+  return (
+    <div style={{ padding: 28 }}>
+      <button id="open-pack" type="button" className="mc-button" onClick={() => setOpen(true)}>打开卡包</button>
+      {open ? <PackOverlay pack={pack} t={t} onClose={() => setOpen(false)} /> : null}
+    </div>
+  )
+}
+
+function BatchScene() {
+  const [open, setOpen] = React.useState(false)
+  const batch = { id: 'batch-demo', title: '测试批次', members: [], counts: {}, created_at: 1793000000, updated_at: 1793000000 }
+  return (
+    <div style={{ padding: 28 }}>
+      <button id="open-batch" type="button" className="mc-button" onClick={() => setOpen(true)}>打开批次</button>
+      {open ? <BatchOverlay batch={batch} t={t} onClose={() => setOpen(false)} /> : null}
+    </div>
+  )
+}
+
 function App() {
   React.useEffect(() => {
     const run = async () => {
@@ -304,6 +352,8 @@ function App() {
   if (scene === 'launch') return launchScene()
   if (scene === 'doc' || scene === 'doc-link') return docScene()
   if (scene === 'record') return recordScene()
+  if (scene === 'pack') return <PackScene />
+  if (scene === 'batch') return <BatchScene />
   return panelScene()
 }
 

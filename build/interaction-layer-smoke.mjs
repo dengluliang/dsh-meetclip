@@ -182,6 +182,16 @@ try {
   // Root confirm gets cancel focus.
   await mouseClick('#open-root-confirm')
   await waitFor(async () => (await count('.mc-ui-dialog--confirm')) === 1, 'root confirm opens')
+  const confirmStyle = await evaluate(`(() => {
+    const dialog = document.querySelector('.mc-ui-dialog--confirm')
+    const icon = document.querySelector('.mc-ui-confirm-icon')
+    return {
+      padding: getComputedStyle(dialog).paddingTop,
+      iconWidth: icon ? getComputedStyle(icon).width : '',
+      iconRadius: icon ? getComputedStyle(icon).borderRadius : ''
+    }
+  })()`)
+  check(confirmStyle.padding === '22px' && confirmStyle.iconWidth === '36px' && confirmStyle.iconRadius !== '0px', 'confirm: uses the unified styled layer')
   await waitFor(
     async () => evaluate(`Array.from(document.querySelectorAll('.mc-ui-dialog--confirm button')).some((button) => button.textContent.trim() === '取消' && button === document.activeElement)`),
     'confirm cancel focus',

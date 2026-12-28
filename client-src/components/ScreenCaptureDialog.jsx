@@ -1,4 +1,5 @@
 import { fallbackStart, fallbackStop } from '../lib/api.js'
+import { Dialog } from '../interaction/dialog.jsx'
 
 const MIME_TYPES = [
   'video/mp4;codecs=avc1,mp4a.40.2',
@@ -131,8 +132,8 @@ export function ScreenCaptureDialog({ t, sessionId, onClose, onDone }) {
   }
 
   return (
-    <div className="mc-modal-layer" role="dialog" aria-modal="true">
-      <div className="mc-modal mc-capture-dialog">
+    <Dialog open onOpenChange={(next) => { if (!next) cancel() }} label="内录视频"
+      className="mc-modal mc-capture-dialog" closeOnOutside={false}>
         <div className="mc-modal-head">
           <h3>内录视频</h3>
           <button type="button" className="mc-icon-button" onClick={cancel} aria-label="关闭">×</button>
@@ -155,7 +156,6 @@ export function ScreenCaptureDialog({ t, sessionId, onClose, onDone }) {
           {phase === 'done' ? <button type="button" className="mc-button" data-variant="primary" onClick={onClose}>完成</button> : null}
           <button type="button" className="mc-button" onClick={cancel}>取消内录</button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }

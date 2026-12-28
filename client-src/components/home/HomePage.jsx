@@ -14,6 +14,7 @@ import { CaptureInline } from '../capture/CaptureInline.jsx'
 import { SetupProgressCards } from './SetupProgressCards.jsx'
 import { MAX_MEETING_FILES, filesFromPaths, mergeMeetingFiles } from '../../lib/meetingFiles.js'
 import { ContextMenuOverlay as ContextMenu, Menu, useContextMenu } from '../../interaction/menu.jsx'
+import { ConfirmDialog } from '../../interaction/dialog.jsx'
 import { useClipboardLink } from './useClipboardLink.js'
 import { CARD_FILTERS, RECORD_FILTERS } from '../../lib/kinds.js'
 import { cancelLink, cancelSession, deleteDocCard, deleteMark, deleteSession, deleteSessions, retryLink, revealRecord } from '../../lib/api.js'
@@ -37,7 +38,7 @@ function pasteBusy(target) {
     if (node.isContentEditable) return true
     if (typeof node.closest === 'function' && node.closest(selectors)) return true
   }
-  return Boolean(document.querySelector(`.mc-root ${DIALOG_SELECTOR}, .mc-modal-layer, .mc-note-editor, .mc-ui-menu`))
+  return Boolean(document.querySelector(`.mc-root ${DIALOG_SELECTOR}, .mc-ui-dialog, .mc-note-editor, .mc-ui-menu`))
 }
 
 // 粘贴落在当前视野中心：散落模式下取画布视口的中央，信息流模式不关心坐标。
@@ -1195,6 +1196,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
         + `记录会移到废纸篓，其它卡片直接删除${active ? `；其中 ${active} 条进行中的记录会先取消` : ''}。`
         + '删除后卡包也会消失；清空废纸篓前可找回记录。',
       label: '全部删除',
+      danger: true,
       run: () => deletePackContents(pack, plan)
     })
   }
@@ -1410,7 +1412,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
 
   // 卡片删除统一走应用内确认弹层：取消 / 确认；不用浏览器原生 confirm（按钮是英文 Cancel/OK）。
   function askDeleteCard({ title, body, run }) {
-    setConfirm({ title, body, label: '确认', run })
+    setConfirm({ title, body, label: '确认', danger: true, run })
   }
 
   function removeNote(note) {
@@ -1515,6 +1517,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
       title: `删除「${item.title || item.id}」？`,
       body: '媒体、截图、转写与标记会移到废纸篓，清空废纸篓前可找回。',
       label: '移到废纸篓',
+      danger: true,
       run: async () => {
         const previous = items
         setItems((current) => current.filter((row) => row.id !== item.id))
@@ -1542,6 +1545,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
       title: `删除「${doc.title || '链接卡片'}」？`,
       body: '链接卡片和正文快照会从摘录墙上移除，原始网页不受影响；删除后无法恢复。',
       label: '删除卡片',
+      danger: true,
       run: async () => {
         const previous = data
         setData((current) => (current
@@ -1611,6 +1615,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
         ? `共 ${ids.length} 条，其中 ${active} 条仍在处理中；会先取消，再把整批移到废纸篓。清空废纸篓前可找回。`
         : `共 ${ids.length} 条记录，会整批移到废纸篓；清空废纸篓前可找回。`,
       label: '全部删除',
+      danger: true,
       run: async () => {
         const previousBatches = batches
         const previousItems = items
@@ -1962,20 +1967,19 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
       ) : null}
 
       {confirm ? (
-        <div className="mc-modal-layer" role="dialog" aria-modal="true">
-          <div className="mc-modal mc-confirm">
-            <div className="mc-modal-head"><h3>{confirm.title}</h3></div>
-            <p className="mc-card-text">{confirm.body}</p>
-            <div className="mc-modal-actions">
-              <button type="button" className="mc-button" onClick={() => setConfirm(null)}>取消</button>
-              <button type="button" className="mc-button" data-variant="primary" onClick={() => {
-                const run = confirm.run
-                setConfirm(null)
-                run?.()
-              }}>{confirm.label}</button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          open
+          onOpenChange={(next) => { if (!next) setConfirm(null) }}
+          title={confirm.title}
+          description={confirm.body}
+          confirmLabel={confirm.label}
+          cancelLabel="取消"
+          danger={Boolean(confirm.danger)}
+          onConfirm={() => {
+            const run = confirm.run
+            run?.()
+          }}
+        />
       ) : null}
     </div>
   )

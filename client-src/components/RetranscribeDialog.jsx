@@ -1,5 +1,6 @@
 import { meetingOptions, retranscribeSession, updateOptions as patchOptions } from '../lib/api.js'
 import { initialLanguage } from '../lib/language.js'
+import { Dialog } from '../interaction/dialog.jsx'
 
 export function RetranscribeDialog({ t, sessionId, detail, onClose, onDone }) {
   const meta = detail?.meta || {}
@@ -48,8 +49,8 @@ export function RetranscribeDialog({ t, sessionId, detail, onClose, onDone }) {
   }
 
   return (
-    <div className="mc-modal-layer" role="dialog" aria-modal="true">
-      <div className="mc-modal mc-event-editor">
+    <Dialog open onOpenChange={(next) => { if (!next) onClose?.() }} label="转写选项"
+      className="mc-modal mc-event-editor" closeOnOutside={false}>
         <div className="mc-modal-head"><h3>转写选项</h3><button type="button" className="mc-icon-button" onClick={onClose}>×</button></div>
         <p className="mc-card-text">
           修改后可沿用到下次转录；已完成的片段不会重复识别，旧文字会保留到新结果成功。
@@ -91,7 +92,6 @@ export function RetranscribeDialog({ t, sessionId, detail, onClose, onDone }) {
                   : '保存并开始转录'}
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }

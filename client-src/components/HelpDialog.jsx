@@ -1,3 +1,5 @@
+import { Dialog } from '../interaction/dialog.jsx'
+
 const ENTRIES = [
   { kind: 'launch', title: '发布会直播', hint: '贴直播间链接，边录边转写；登录 B站可录原画' },
   { kind: 'video', title: '视频链接', hint: 'B站、YouTube、抖音等链接；抖音通常要登录' },
@@ -6,26 +8,13 @@ const ENTRIES = [
 ]
 
 export function HelpDialog({ onClose, onStart }) {
-  React.useEffect(() => {
-    function onKey(event) {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      event.stopImmediatePropagation()
-      onClose()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [onClose])
-
   return (
-    <div className="mc-modal-layer" role="dialog" aria-modal="true" aria-label="会摘使用指南"
-      onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <div className="mc-modal mc-help-dialog">
-        <div className="mc-modal-head">
-          <h3>会摘怎么用</h3>
-          <button type="button" className="mc-icon-button" aria-label="关闭使用指南" onClick={onClose}>×</button>
-        </div>
-        <div className="mc-help-body">
+    <Dialog open onOpenChange={(next) => { if (!next) onClose?.() }} label="会摘使用指南" className="mc-modal mc-help-dialog">
+      <div className="mc-modal-head">
+        <h3>会摘怎么用</h3>
+        <button type="button" className="mc-icon-button" aria-label="关闭使用指南" onClick={onClose}>×</button>
+      </div>
+      <div className="mc-help-body">
           <section>
             <h4>四个入口</h4>
             <div className="mc-help-entries">
@@ -62,8 +51,7 @@ export function HelpDialog({ onClose, onStart }) {
             <h4>快捷键</h4>
             <p>⌘K 搜索；⌘↩ 把首页输入发给 Agent；Esc 关闭弹层。</p>
           </section>
-        </div>
       </div>
-    </div>
+    </Dialog>
   )
 }

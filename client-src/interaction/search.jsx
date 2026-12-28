@@ -3,7 +3,7 @@
 // server-side search (scopes, debounce, snippets) stays untouched.
 import React from 'react'
 import { Command } from 'cmdk'
-import { Dialog } from './index.jsx'
+import { Dialog } from './dialog.jsx'
 
 function SearchGlyph() {
   return (
@@ -16,7 +16,7 @@ function SearchGlyph() {
 export function SearchSurface({
   open, onOpenChange, label = '搜索', placeholder = '搜索…', query, onQueryChange,
   scopes = [], scope = 'all', onScopeChange, groups = [], onSelect, renderItem,
-  emptyTitle = '没有匹配结果', emptyHint = '', initialFocusRef, className = '', footerNote
+  emptyTitle = '没有匹配结果', emptyHint = '', initialFocusRef, className = '', footerNote, statusText
 }) {
   const fallbackRef = React.useRef(null)
   const inputRef = initialFocusRef || fallbackRef
@@ -95,7 +95,7 @@ export function SearchSurface({
           ))}
         </Command.List>
         <div className="mc-ui-search-foot">
-          <span role="status" aria-live="polite">{count} 条结果</span>
+          <span role="status" aria-live="polite">{statusText ?? `${count} 条结果`}</span>
           <span>{footerNote || '↑↓ 选择 · Enter 打开 · Esc 关闭'}</span>
         </div>
       </Command>

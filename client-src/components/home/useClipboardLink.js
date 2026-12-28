@@ -58,7 +58,7 @@ export function useClipboardLink({ enabled = true, paused = false, knownUrls = [
     if (document.visibilityState !== 'visible') return
     if (typeof document.hasFocus === 'function' && !document.hasFocus()) return
     // 弹层（采集、设置、确认框）打开时不打扰
-    if (document.querySelector('.mc-modal-layer')) return
+    if (document.querySelector('.mc-ui-dialog')) return
     const active = document.activeElement
     if (active && typeof active.closest === 'function' && active.closest(TYPING_SELECTOR)) return
 

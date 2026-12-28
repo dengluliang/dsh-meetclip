@@ -2,6 +2,7 @@ import { clock, dateTime, statusText } from '../../lib/format.js'
 import { platformLabel } from '../../lib/links.js'
 import { RefreshIcon } from '../Icon.jsx'
 import { VideoForm } from '../NewCaptureDialog.jsx'
+import { Dialog } from '../../interaction/dialog.jsx'
 
 export function BatchOverlay({ batch, t, onClose, onOpenRecord, onDeleteAll, onRefresh, onRetry, retrying = false, initialAppending = false }) {
   const [appending, setAppending] = React.useState(Boolean(initialAppending))
@@ -10,17 +11,12 @@ export function BatchOverlay({ batch, t, onClose, onOpenRecord, onDeleteAll, onR
     setAppending(Boolean(initialAppending))
   }, [initialAppending, batch?.id])
 
-  React.useEffect(() => {
-    function onKey(event) {
-      if (event.key !== 'Escape') return
-      event.stopPropagation()
-      // 正在追加链接时先退出表单，避免把整张批次浮层一起关掉。
-      if (appending) setAppending(false)
-      else onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, appending])
+  function handleOpenChange(next) {
+    if (next) return
+    // 正在追加链接时先退出表单，避免把整张批次浮层一起关掉。
+    if (appending) setAppending(false)
+    else onClose?.()
+  }
 
   if (!batch) return null
   const members = batch.members || []
@@ -29,8 +25,8 @@ export function BatchOverlay({ batch, t, onClose, onOpenRecord, onDeleteAll, onR
   const retryLabel = (t?.('batch.retryFailed') || '重试 {n}条').replace('{n}', String(failedCount))
   const retryingLabel = t?.('batch.retrying') || '正在重试…'
   return (
-    <div className="mc-modal-layer" role="dialog" aria-modal="true" aria-label={batch.title || '批次'}>
-      <div className="mc-modal mc-batch-modal" data-appending={appending ? 'true' : undefined}>
+    <Dialog open onOpenChange={handleOpenChange} label={batch.title || '批次'}
+      className={`mc-modal mc-batch-modal${appending ? ' is-appending' : ''}`} closeOnOutside={false}>
         <div className="mc-modal-head mc-batch-modal-head">
           <div>
             <h3>{appending ? t('batch.appendTitle') : (batch.title || '批量视频')}</h3>
@@ -97,7 +93,6 @@ export function BatchOverlay({ batch, t, onClose, onOpenRecord, onDeleteAll, onR
             </div>
           </>
         )}
-      </div>
-    </div>
+    </Dialog>
   )
 }

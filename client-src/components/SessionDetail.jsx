@@ -19,6 +19,7 @@ import { RetranscribeDialog } from './RetranscribeDialog.jsx'
 import { MinutesNotesPanel } from './MinutesNotesPanel.jsx'
 import { SpeakersPanel } from './SpeakersPanel.jsx'
 import { ContextMenuOverlay as ContextMenu, Menu, useContextMenu } from '../interaction/menu.jsx'
+import { ConfirmDialog, Dialog } from '../interaction/dialog.jsx'
 import { notify } from '../interaction/runtime.js'
 import { copyImageFromUrl } from '../lib/clipboard-image.js'
 import {
@@ -1975,14 +1976,14 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
       ) : null}
 
       {exportData ? (
-        <div className="mc-modal-layer" role="dialog" aria-modal="true" aria-label="导出">
-          <div className="mc-modal">
-            <div className="mc-modal-head">
-              <h3>导出</h3>
-              <button type="button" className="mc-icon-button" onClick={() => setExportData(null)} aria-label="关闭">×</button>
-            </div>
-            <pre className="mc-export-text">{exportData.markdown || ''}</pre>
-            <div className="mc-modal-actions">
+        <Dialog open onOpenChange={(next) => { if (!next) setExportData(null) }} label="导出"
+          className="mc-modal" closeOnOutside={false}>
+          <div className="mc-modal-head">
+            <h3>导出</h3>
+            <button type="button" className="mc-icon-button" onClick={() => setExportData(null)} aria-label="关闭">×</button>
+          </div>
+          <pre className="mc-export-text">{exportData.markdown || ''}</pre>
+          <div className="mc-modal-actions">
               <button type="button" className="mc-button" onClick={() => navigator.clipboard?.writeText(exportData.markdown || '').catch(() => {})}>复制全文</button>
               <button type="button" className="mc-button" onClick={downloadMarkdown}>下载 Markdown</button>
               <a className="mc-button" href={exportZipUrl(sessionId)}>下载 ZIP</a>
@@ -1990,18 +1991,17 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
               <a className="mc-button" href={exportFormatUrl(sessionId, 'vtt')}>下载 VTT</a>
               <a className="mc-button" href={exportFormatUrl(sessionId, 'docx')}>下载 Word</a>
               <button type="button" className="mc-button" onClick={() => setExportData(null)}>关闭</button>
-            </div>
           </div>
-        </div>
+        </Dialog>
       ) : null}
 
       {lightbox?.list?.length ? (() => {
         const shot = lightbox.list[lightbox.index] || lightbox.list[0]
         return (
-          <div className="mc-modal-layer" role="dialog" aria-modal="true" onClick={() => setLightbox(null)}>
-            <div className="mc-lightbox" onClick={(event) => event.stopPropagation()}>
-              <img src={fileUrl(sessionId, shot.path)} alt={clock(shot.ts)} />
-              <div className="mc-lightbox-foot">
+          <Dialog open onOpenChange={(next) => { if (!next) setLightbox(null) }} label="截图预览"
+            className="mc-lightbox">
+            <img src={fileUrl(sessionId, shot.path)} alt={clock(shot.ts)} />
+            <div className="mc-lightbox-foot">
                 {lightbox.list.length > 1 ? (
                   <button type="button" className="mc-button mc-button-small" onClick={() => setLightbox((current) => ({ ...current, index: (current.index - 1 + current.list.length) % current.list.length }))}>←</button>
                 ) : null}
@@ -2014,27 +2014,25 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
                 <a className="mc-button mc-button-small" href={fileUrl(sessionId, shot.path)} download={`shot-${shot.ts}.jpg`}>下载</a>
                 <button type="button" className="mc-button mc-button-small" onClick={() => { seek(shot.ts); setLightbox(null) }}>跳转到此处</button>
                 <button type="button" className="mc-button mc-button-small" onClick={() => setLightbox(null)}>关闭</button>
-              </div>
             </div>
-          </div>
+          </Dialog>
         )
       })() : null}
 
       {confirm ? (
-        <div className="mc-modal-layer" role="dialog" aria-modal="true">
-          <div className="mc-modal mc-confirm">
-            <div className="mc-modal-head"><h3>{confirm.title}</h3></div>
-            <p className="mc-card-text">{confirm.body}</p>
-            <div className="mc-modal-actions">
-              <button type="button" className="mc-button" onClick={() => setConfirm(null)}>{t('new.cancel')}</button>
-              <button type="button" className="mc-button" data-variant={confirm.danger ? 'stop' : 'primary'} onClick={() => {
-                const run = confirm.run
-                setConfirm(null)
-                run?.()
-              }}>{confirm.label}</button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          open
+          onOpenChange={(next) => { if (!next) setConfirm(null) }}
+          title={confirm.title}
+          description={confirm.body}
+          confirmLabel={confirm.label}
+          cancelLabel={t('new.cancel')}
+          danger={Boolean(confirm.danger)}
+          onConfirm={() => {
+            const run = confirm.run
+            run?.()
+          }}
+        />
       ) : null}
 
       {quoteSelection && quoteBarPos ? (

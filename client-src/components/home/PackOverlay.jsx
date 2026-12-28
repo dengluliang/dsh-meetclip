@@ -1,6 +1,7 @@
 import { clock, dateTime, kindInfo, statusText } from '../../lib/format.js'
 import { movePackMember, packMemberKey } from './pack-model.js'
 import { packMemberMenuItems } from './pack-member-menu.js'
+import { Dialog } from '../../interaction/dialog.jsx'
 
 function memberLabel(member) {
   if (!member) return ''
@@ -67,11 +68,11 @@ export function PackOverlay({
   onClose, onOpenMember, onRemoveMember, onDissolve, onDeleteAll, onRename, onReorder, onAskMember, onOpenMenu
 }) {
   const inputRef = React.useRef(null)
+  const closeButtonRef = React.useRef(null)
   const cancelRef = React.useRef(false)
   const reorderRef = React.useRef(null)
   const bodyClassRef = React.useRef(false)
   const rowRefs = React.useRef(new Map())
-  const layerRef = React.useRef(null)
   const ghostRef = React.useRef(null)
   const suppressClickRef = React.useRef(new Map())
   const [title, setTitle] = React.useState(pack?.title || '')
@@ -105,27 +106,18 @@ export function PackOverlay({
     try { node.select() } catch {}
   }, [renameFocus, pack?.id])
 
-  React.useEffect(() => {
-    function onKey(event) {
-      if (event.key !== 'Escape') return
-      if (event.target === inputRef.current) return
-      // 右键菜单开着时，Esc 只收菜单（ContextMenu 自己的捕获监听会收起它），
-      // 不要把整个卡包一起关掉。
-      if (menuOpen) {
-        event.stopPropagation()
-        return
-      }
-      if (reorderRef.current) {
-        event.stopPropagation()
-        cancelReorder()
-        return
-      }
-      event.stopPropagation()
-      onClose?.()
+  function handleOpenChange(next) {
+    if (next) return
+    // 输入框里的 Esc 由输入框自己撤回标题；右键菜单由 Radix 收起；
+    // 拖拽排序中的 Esc 只取消排序，不关闭整个卡包。
+    if (document.activeElement === inputRef.current) return
+    if (menuOpen) return
+    if (reorderRef.current) {
+      cancelReorder()
+      return
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [menuOpen, onClose])
+    onClose?.()
+  }
 
   React.useEffect(() => () => {
     removeGhost()
@@ -152,7 +144,7 @@ export function PackOverlay({
   function createGhost(current) {
     removeGhost()
     const card = current?.card
-    const layer = layerRef.current
+    const layer = typeof document !== 'undefined' ? document.body : null
     if (!card || !layer?.appendChild) return
     const rect = current.rect
     const clone = card.cloneNode(true)
@@ -386,8 +378,10 @@ export function PackOverlay({
   const members = order
   const count = members.length
   return (
-    <div className="mc-modal-layer" role="dialog" aria-modal="true" aria-label={`卡包：${pack.title || '未命名卡包'}`} ref={layerRef}>
-      <div className="mc-modal mc-pack-modal" data-pack-id={pack.id}>
+    <>
+      <Dialog open onOpenChange={handleOpenChange} label={`卡包：${pack.title || '未命名卡包'}`}
+        className="mc-modal mc-pack-modal" closeOnOutside={false} initialFocus={closeButtonRef}
+        contentProps={{ 'data-pack-id': pack.id }}>
         <div className="mc-modal-head mc-pack-modal-head">
           <div className="mc-pack-modal-title">
             <input
@@ -416,7 +410,7 @@ export function PackOverlay({
               {busy || saving || savingOrder ? ' · 正在保存…' : ''}
             </span>
           </div>
-          <button type="button" className="mc-icon-button" onClick={onClose} aria-label="关闭卡包">×</button>
+          <button ref={closeButtonRef} type="button" className="mc-icon-button" onClick={onClose} aria-label="关闭卡包">×</button>
         </div>
 
         {members.length === 0 ? (
@@ -475,7 +469,7 @@ export function PackOverlay({
           <span className="mc-pack-modal-hint">{count ? '解散只把卡片放回墙面；全部删除会连同记录一起删' : ''}</span>
           <button type="button" className="mc-button" data-variant="primary" onClick={onClose}>关闭</button>
         </div>
-      </div>
+      </Dialog>
       {dropTarget ? (
         <div
           className="mc-pack-drop-marker"
@@ -485,6 +479,6 @@ export function PackOverlay({
           <span className="mc-pack-drop-pill">插入到这里</span>
         </div>
       ) : null}
-    </div>
+    </>
   )
 }

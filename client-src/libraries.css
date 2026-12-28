@@ -152,7 +152,7 @@
    切换菜单因此会被页面内容压住。抬高顶部条这一层；
    选择器故意写得跟宿主那条一样长，否则拼不过它的优先级。
    base 层 +1：同级都是 base，顶部条要压在同级之上。 */
-.mc-root > *:not(.mc-ambient):not(.mc-modal-layer):not(.mc-ui-menu):not(.mc-lightbox).mc-topbar {
+.mc-root > *:not(.mc-ambient).mc-topbar {
   z-index: calc(var(--mc-z-base) + 1);
 }
 

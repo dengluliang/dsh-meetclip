@@ -13,6 +13,7 @@ import {
   MAX_MEETING_FILES, batchImportBody, defaultPackTitle, filesFromPaths, mediaKind,
   mergeMeetingFiles, singleImportBody, titleFromName
 } from '../lib/meetingFiles.js'
+import { Dialog } from '../interaction/dialog.jsx'
 
 const KINDS = ['launch', 'video', 'meeting', 'doc']
 
@@ -78,29 +79,21 @@ export function NewCaptureDialog({ t, onClose, onCreated, onSubmitted, statusDat
     return () => { cancelled = true }
   }, [])
 
-  React.useEffect(() => {
-    function onKey(event) {
-      if (event.key === 'Escape') {
-        event.stopPropagation()
-        onClose()
-        return
-      }
-      const target = event.target
-      const typingLong = target && (target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
-      if (event.key === 'Enter' && !typingLong && !event.shiftKey) {
-        const submit = [...document.querySelectorAll('.mc-new-body [data-new-submit="true"]')]
-          .find((button) => !button.disabled && !button.closest('[hidden]'))
-        if (submit) { event.preventDefault(); submit.click() }
-      }
+  function handleKeyDown(event) {
+    const target = event.target
+    const typingLong = target && (target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+    if (event.key === 'Enter' && !typingLong && !event.shiftKey) {
+      const submit = [...document.querySelectorAll('.mc-new-body [data-new-submit="true"]')]
+        .find((button) => !button.disabled && !button.closest('[hidden]'))
+      if (submit) { event.preventDefault(); submit.click() }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }
 
   return (
-    <div className="mc-modal-layer" role="dialog" aria-modal="true" aria-label={t('new.title')}>
-      <div className="mc-modal mc-new-modal">
-        <div className="mc-modal-head">
+    <Dialog open onOpenChange={(next) => { if (!next) onClose?.() }} label={t('new.title')}
+      className="mc-modal mc-new-modal" closeOnOutside={false}
+      contentProps={{ onKeyDown: handleKeyDown }}>
+      <div className="mc-modal-head">
           <div className="mc-new-tabs" role="tablist">
             {KINDS.map((id) => (
               <button key={id} type="button" role="tab" className="mc-tab mc-new-tab"
@@ -139,9 +132,8 @@ export function NewCaptureDialog({ t, onClose, onCreated, onSubmitted, statusDat
           <div hidden={kind !== 'doc'}>
             <LinkCardForm t={t} initialUrl={kind === 'doc' ? initialUrl : ''} onClose={onClose} onCreated={onCreated} />
           </div>
-        </div>
       </div>
-    </div>
+    </Dialog>
   )
 }
 

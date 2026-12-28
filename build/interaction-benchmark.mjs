@@ -172,12 +172,12 @@ try {
     for (let i = 0; i < ${SAMPLES}; i += 1) {
       const t0 = performance.now();
       document.querySelector('[data-testid="topbar-search"]').click();
-      await until(() => document.querySelector('.mc-modal-layer'));
+      await until(() => document.querySelector('.mc-ui-dialog'));
       await raf(); await raf();
       const open = performance.now() - t0;
       const t1 = performance.now();
       (document.activeElement || document).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-      await until(() => !document.querySelector('.mc-modal-layer'));
+      await until(() => !document.querySelector('.mc-ui-dialog'));
       await raf();
       const close = performance.now() - t1;
       samples.push({ open, close });
@@ -197,12 +197,12 @@ try {
     for (let i = 0; i < ${SAMPLES}; i += 1) {
       const t0 = performance.now();
       document.querySelector('button[aria-label="使用指南"]').click();
-      await until(() => document.querySelector('.mc-modal-layer'));
+      await until(() => document.querySelector('.mc-ui-dialog'));
       await raf(); await raf();
       const open = performance.now() - t0;
       const t1 = performance.now();
       (document.activeElement || document).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-      await until(() => !document.querySelector('.mc-modal-layer'));
+      await until(() => !document.querySelector('.mc-ui-dialog'));
       await raf();
       const close = performance.now() - t1;
       samples.push({ open, close });

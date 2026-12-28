@@ -9,6 +9,7 @@ import {
 } from '../lib/records-bus.js'
 import { SessionDetail } from './SessionDetail.jsx'
 import { ContextMenuOverlay as ContextMenu, useContextMenu } from '../interaction/menu.jsx'
+import { ConfirmDialog } from '../interaction/dialog.jsx'
 import { notify } from '../interaction/runtime.js'
 
 const FILTERS = ['all', 'live', 'link_video', 'meeting']
@@ -280,6 +281,7 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
       body: '媒体、截图、转写与标记会移到废纸篓，清空废纸篓前可找回。'
         + (rows.some(isActive) ? '正在采集或处理中的记录不会删除，请先停止。' : ''),
       label: '移到废纸篓',
+      danger: true,
       run: async () => {
         try {
           const result = await deleteSessions(rows.map((row) => row.id))
@@ -505,20 +507,19 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
       <ContextMenu menu={menu} onClose={closeMenu} />
 
       {confirm ? (
-        <div className="mc-modal-layer" role="dialog" aria-modal="true">
-          <div className="mc-modal mc-confirm">
-            <div className="mc-modal-head"><h3>{confirm.title}</h3></div>
-            <p className="mc-card-text">{confirm.body}</p>
-            <div className="mc-modal-actions">
-              <button type="button" className="mc-button" onClick={() => setConfirm(null)}>{t('new.cancel')}</button>
-              <button type="button" className="mc-button" data-variant="primary" onClick={() => {
-                const run = confirm.run
-                setConfirm(null)
-                run?.()
-              }}>{confirm.label}</button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          open
+          onOpenChange={(next) => { if (!next) setConfirm(null) }}
+          title={confirm.title}
+          description={confirm.body}
+          confirmLabel={confirm.label}
+          cancelLabel={t('new.cancel')}
+          danger={Boolean(confirm.danger)}
+          onConfirm={() => {
+            const run = confirm.run
+            run?.()
+          }}
+        />
       ) : null}
 
     </div>

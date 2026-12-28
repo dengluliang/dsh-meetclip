@@ -15,6 +15,7 @@ import { Deferred } from './Deferred.jsx'
 import { HelpDialog } from './HelpDialog.jsx'
 import { closeSettings, getSettingsRequest, subscribeSettings } from '../lib/settings-bus.js'
 import { notify } from '../interaction/runtime.js'
+import { Dialog } from '../interaction/dialog.jsx'
 
 export function Panel({ t }) {
   const [data, setData] = React.useState(null)
@@ -387,67 +388,70 @@ export function Panel({ t }) {
       ) : null}
 
       {libraryTarget ? (
-        <div className="mc-modal-layer" role="dialog" aria-modal="true" aria-label="切换资料空间">
-          <div className="mc-modal" style={{ width: 'min(460px, 100%)' }}>
-            <div className="mc-section-title">还有任务在跑</div>
-            <p className="mc-foot-meta">
-              切到「{libraryTarget.name}」需要先停本地引擎。{busyWorkText(libraryWork)}会受影响；
-              正在采集的直播会先保存已经录到的部分，再如实结束。
-            </p>
-            <div className="mc-actions">
-              <button type="button" className="mc-button" disabled={libraryBusy}
-                onClick={() => { setLibraryTarget(null); setLibraryWork([]) }}>取消</button>
-              <button type="button" className="mc-button" data-variant="primary" disabled={libraryBusy}
-                onClick={() => switchLibrary(libraryTarget, true)}>
-                {libraryBusy ? '正在收尾并切换…' : '停止采集并切换'}
-              </button>
-            </div>
+        <Dialog open onOpenChange={(next) => {
+          if (next || libraryBusy) return
+          setLibraryTarget(null)
+          setLibraryWork([])
+        }} label="切换资料空间" className="mc-modal mc-confirm" closeOnOutside={false}>
+          <div className="mc-section-title">还有任务在跑</div>
+          <p className="mc-foot-meta">
+            切到「{libraryTarget.name}」需要先停本地引擎。{busyWorkText(libraryWork)}会受影响；
+            正在采集的直播会先保存已经录到的部分，再如实结束。
+          </p>
+          <div className="mc-actions">
+            <button type="button" className="mc-button" disabled={libraryBusy}
+              onClick={() => { setLibraryTarget(null); setLibraryWork([]) }}>取消</button>
+            <button type="button" className="mc-button" data-variant="primary" disabled={libraryBusy}
+              onClick={() => switchLibrary(libraryTarget, true)}>
+              {libraryBusy ? '正在收尾并切换…' : '停止采集并切换'}
+            </button>
           </div>
-        </div>
+        </Dialog>
       ) : null}
 
       {libraryManage ? (
-        <div className="mc-modal-layer" role="dialog" aria-modal="true" aria-label="资料空间">
-          <div className="mc-modal mc-lib-modal">
-            <div className="mc-lib-modal-head">
-              <span className="mc-lib-modal-title">资料空间</span>
-              <button type="button" className="mc-icon-button" onClick={() => setLibraryManage(false)}
-                aria-label="关闭">×</button>
-            </div>
-            <LibraryPanel
-              t={t}
-              rows={libraries}
-              active={activeLibrary}
-              sharedDir={data?.sharedDir || ''}
-              dataDir={data?.locations?.dataDir || ''}
-              busy={libraryBusy}
-              showSharing={false}
-              variant="dialog"
-              onSwitch={(entry) => switchLibrary(entry)}
-              onChanged={reloadLibraries}
-            />
+        <Dialog open onOpenChange={(next) => { if (!next) setLibraryManage(false) }} label="资料空间"
+          className="mc-modal mc-lib-modal" closeOnOutside={false}>
+          <div className="mc-lib-modal-head">
+            <span className="mc-lib-modal-title">资料空间</span>
+            <button type="button" className="mc-icon-button" onClick={() => setLibraryManage(false)}
+              aria-label="关闭">×</button>
           </div>
-        </div>
+          <LibraryPanel
+            t={t}
+            rows={libraries}
+            active={activeLibrary}
+            sharedDir={data?.sharedDir || ''}
+            dataDir={data?.locations?.dataDir || ''}
+            busy={libraryBusy}
+            showSharing={false}
+            variant="dialog"
+            onSwitch={(entry) => switchLibrary(entry)}
+            onChanged={reloadLibraries}
+          />
+        </Dialog>
       ) : null}
 
       {settingsRequest && !setupBlocked && !forceSetup ? (
-        <Deferred
-          chunk="settings"
-          view="SettingsDialog"
-          props={{
-            t,
-            request: settingsRequest,
-            onClose: () => { closeSettings(); setSettingsRequest(null) },
-            onRestartSetup: () => {
-              closeSettings()
-              setSettingsRequest(null)
-              setForceSetup(true)
-            }
-          }}
-          // 占位保持弹层的骨架，不然打开设置的瞬间会闪一下「没有框」的白页。
-          loading={(
-            <div className="mc-modal-layer mc-settings-layer" role="dialog" aria-modal="true" aria-label="会摘设置">
-              <div className="mc-modal mc-settings-dialog">
+        <Dialog open onOpenChange={(next) => { if (!next) { closeSettings(); setSettingsRequest(null) } }}
+          label="会摘设置" className="mc-modal mc-settings-dialog">
+          <Deferred
+            chunk="settings"
+            view="SettingsDialog"
+            props={{
+              embedded: true,
+              t,
+              request: settingsRequest,
+              onClose: () => { closeSettings(); setSettingsRequest(null) },
+              onRestartSetup: () => {
+                closeSettings()
+                setSettingsRequest(null)
+                setForceSetup(true)
+              }
+            }}
+            // 占位保持弹层的骨架，不然打开设置的瞬间会闪一下「没有框」的白页。
+            loading={(
+              <>
                 <div className="mc-settings-dialog-head">
                   <span className="mc-settings-dialog-title">会摘设置</span>
                   <button type="button" className="mc-icon-button" aria-label="关闭设置"
@@ -456,10 +460,10 @@ export function Panel({ t }) {
                 <div className="mc-settings-dialog-body">
                   <div className="mc-deferred-note">正在加载设置…</div>
                 </div>
-              </div>
-            </div>
-          )}
-        />
+              </>
+            )}
+          />
+        </Dialog>
       ) : null}
 
       {helpOpen ? (

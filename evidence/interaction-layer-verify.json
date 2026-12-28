@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-28T07:55:29.430Z",
+  "generatedAt": "2026-12-28T08:40:16.454Z",
   "chromePath": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "total": 22,
-  "passed": 22,
+  "total": 23,
+  "passed": 23,
   "checks": [
     "dialog: initial focus lands on the requested input",
     "dialog: Tab focus stays inside",
@@ -11,6 +11,7 @@
     "nested dialog: Esc closes only the top layer",
     "nested dialog: focus returns to the opener inside the lower dialog",
     "nested dialog: second Esc closes the lower dialog and restores its opener",
+    "confirm: uses the unified styled layer",
     "confirm: cancel receives initial focus",
     "confirm: focus returns to its opener",
     "menu → dialog: focus lands inside the new dialog",
