@@ -3,7 +3,8 @@ import {
   closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors
 } from '@dnd-kit/core'
 import {
-  arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy
+  arrayMove, rectSortingStrategy, SortableContext, sortableKeyboardCoordinates, useSortable,
+  verticalListSortingStrategy
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 
@@ -17,11 +18,12 @@ function GripIcon() {
   )
 }
 
-function SortableRow({ item, id, label, index, total, renderItem, reduced }) {
+function SortableRow({ item, id, label, index, total, renderItem, reduced, disabled }) {
   const {
     attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging
   } = useSortable({
     id,
+    disabled,
     transition: reduced ? null : { duration: 220, easing: 'cubic-bezier(0.2, 0, 0, 1)' }
   })
   const style = {
@@ -37,6 +39,7 @@ function SortableRow({ item, id, label, index, total, renderItem, reduced }) {
         ref={setActivatorNodeRef}
         className="mc-ui-drag-handle"
         aria-label={`拖动排序：${label}`}
+        disabled={disabled}
         {...attributes}
         {...listeners}
       >
@@ -48,7 +51,8 @@ function SortableRow({ item, id, label, index, total, renderItem, reduced }) {
 }
 
 export function SortableStack({
-  items, getId, getLabel, renderItem, onReorder, reduced = false, ariaLabel = '可拖动排序的列表'
+  items, getId, getLabel, renderItem, onReorder, reduced = false, ariaLabel = '可拖动排序的列表',
+  layout = 'list', className = '', disabled = false, onDragStart, onDragEnd, onDragCancel
 }) {
   const ids = items.map(getId)
   const sensors = useSensors(
@@ -77,22 +81,26 @@ export function SortableStack({
 
   return (
     <DndContext
-      sensors={sensors}
+      sensors={disabled ? [] : sensors}
       collisionDetection={closestCenter}
       accessibility={{
         announcements,
         screenReaderInstructions: { draggable: '按空格键拾起，用方向键移动，按空格键放下，按 Esc 取消。' }
       }}
-      onDragEnd={({ active, over }) => {
+      onDragStart={({ active }) => onDragStart?.(active)}
+      onDragEnd={(event) => {
+        onDragEnd?.(event)
+        const { active, over } = event
         if (!over || active.id === over.id) return
         const oldIndex = ids.indexOf(active.id)
         const newIndex = ids.indexOf(over.id)
         if (oldIndex < 0 || newIndex < 0) return
         onReorder(arrayMove(items, oldIndex, newIndex))
       }}
+      onDragCancel={(event) => onDragCancel?.(event)}
     >
-      <SortableContext items={ids} strategy={verticalListSortingStrategy}>
-        <ul className="mc-ui-sortable" aria-label={ariaLabel}>
+      <SortableContext items={ids} strategy={layout === 'grid' ? rectSortingStrategy : verticalListSortingStrategy}>
+        <ul className={`mc-ui-sortable mc-ui-sortable--${layout}${className ? ` ${className}` : ''}`} aria-label={ariaLabel}>
           {items.map((item, index) => (
             <SortableRow
               key={getId(item)}
@@ -103,6 +111,7 @@ export function SortableStack({
               total={items.length}
               renderItem={renderItem}
               reduced={reduced}
+              disabled={disabled}
             />
           ))}
         </ul>

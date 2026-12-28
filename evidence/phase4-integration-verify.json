@@ -1,0 +1,23 @@
+{
+  "generatedAt": "2026-12-28T09:13:38.069Z",
+  "passed": 16,
+  "checks": [
+    "NumberFlow renders the total count",
+    "NumberFlow renders the hours with one decimal",
+    "NumberFlow renders the weekly count",
+    "NumberFlow animates by default",
+    "buttons use the unified motion timing",
+    "cards use the unified base timing",
+    "every pack member has a drag handle",
+    "Esc during keyboard sort keeps the pack open",
+    "Esc during keyboard sort cancels the pending reorder",
+    "pack pointer drag reorders (note-n1,session-s1,doc-d1,batch-b1 → session-s1,doc-d1,batch-b1,note-n1)",
+    "pack keyboard reorder works (session-s1,doc-d1,batch-b1,note-n1 → doc-d1,batch-b1,note-n1,session-s1)",
+    "legacy pack drag ghost/marker no longer render",
+    "reduced-motion media query is active",
+    "reduced motion collapses button/card transitions",
+    "reduced motion stops NumberFlow animation",
+    "no browser runtime errors"
+  ],
+  "errors": []
+}

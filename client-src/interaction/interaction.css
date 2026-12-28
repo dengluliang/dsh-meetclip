@@ -198,6 +198,19 @@
 .mc-ui-drag-handle:active { cursor: grabbing; }
 .mc-ui-drag-handle .mc-ui-icon { pointer-events: none; }
 .mc-ui-sortable-content { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.mc-ui-sortable--grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 16px; }
+.mc-ui-sortable--grid .mc-ui-sortable-row { display: block; padding: 0; border: 0; background: transparent; box-shadow: none; }
+.mc-ui-sortable--grid .mc-ui-sortable-row[data-dragging="true"] { box-shadow: none; }
+.mc-ui-sortable--grid .mc-ui-sortable-content { display: block; }
+.mc-ui-sortable--grid .mc-ui-drag-handle {
+  position: absolute; top: 8px; left: 8px; z-index: 4; opacity: 0;
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  box-shadow: 0 2px 10px -4px rgb(0 0 0 / .35);
+}
+.mc-ui-sortable--grid .mc-ui-sortable-row:hover .mc-ui-drag-handle,
+.mc-ui-sortable--grid .mc-ui-sortable-row:focus-within .mc-ui-drag-handle,
+.mc-ui-sortable--grid .mc-ui-sortable-row[data-dragging="true"] .mc-ui-drag-handle { opacity: 1; }
+@media (hover: none) { .mc-ui-sortable--grid .mc-ui-drag-handle { opacity: 1; } }
 /* ---------------- floating menus, popovers, tooltips ---------------- */
 .mc-ui-menu {
   z-index: 1200;
@@ -306,7 +319,8 @@
 @keyframes mcuiFadeIn { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
   .mc-ui-overlay, .mc-ui-overlay *, .mc-ui-dialog, .mc-ui-dialog *,
-  .mc-ui-menu, .mc-ui-popover, .mc-ui-tooltip, .mc-ui-toaster * {
+  .mc-ui-menu, .mc-ui-popover, .mc-ui-tooltip, .mc-ui-toaster *,
+  .mc-ui-sortable-row, .mc-ui-drag-handle {
     animation-duration: 0.001ms !important;
     animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;

@@ -1,0 +1,12 @@
+react-test-renderer is deprecated. See https://react.dev/warnings/react-test-renderer
+interaction smoke FAILED: Error: Cannot access document outside of the DOM
+    at getOwnerDocument (evalmachine.<anonymous>:4888:4743)
+    at evalmachine.<anonymous>:4928:3744
+    at Object.react_stack_bottom_frame (/Users/dengluliang/Documents/直播摘录/DSH插件/dsh-meetclip-interaction-v2/build/node_modules/react-test-renderer/cjs/react-test-renderer.development.js:15755:20)
+    at runWithFiberInDEV (/Users/dengluliang/Documents/直播摘录/DSH插件/dsh-meetclip-interaction-v2/build/node_modules/react-test-renderer/cjs/react-test-renderer.development.js:2312:30)
+    at commitHookEffectListMount (/Users/dengluliang/Documents/直播摘录/DSH插件/dsh-meetclip-interaction-v2/build/node_modules/react-test-renderer/cjs/react-test-renderer.development.js:9530:29)
+    at commitHookPassiveMountEffects (/Users/dengluliang/Documents/直播摘录/DSH插件/dsh-meetclip-interaction-v2/build/node_modules/react-test-renderer/cjs/react-test-renderer.development.js:9617:11)
+    at commitPassiveMountOnFiber (/Users/dengluliang/Documents/直播摘录/DSH插件/dsh-meetclip-interaction-v2/build/node_modules/react-test-renderer/cjs/react-test-renderer.development.js:11205:13)
+    at recursivelyTraversePassiveMountEffects (/Users/dengluliang/Documents/直播摘录/DSH插件/dsh-meetclip-interaction-v2/build/node_modules/react-test-renderer/cjs/react-test-renderer.development.js:11160:11)
+    at commitPassiveMountOnFiber (/Users/dengluliang/Documents/直播摘录/DSH插件/dsh-meetclip-interaction-v2/build/node_modules/react-test-renderer/cjs/react-test-renderer.development.js:11439:11)
+    at recursivelyTraversePassiveMountEffects (/Users/dengluliang/Documents/直播摘录/DSH插件/dsh-meetclip-interaction-v2/build/node_modules/react-test-renderer/cjs/react-test-renderer.development.js:11160:11)

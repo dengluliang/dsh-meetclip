@@ -1,3 +1,5 @@
+import React from 'react'
+
 // Single source of truth for interaction timing. Anything that moves should
 // use one of these tokens (or the matching CSS custom properties) rather than
 // inventing a new duration or curve.
@@ -13,4 +15,21 @@ export const MOTION = {
   pressSpring: { type: 'spring', stiffness: 560, damping: 30, mass: 0.6 },
   fade: { duration: 0.22, ease: [0.22, 0.82, 0.24, 1] },
   view: { duration: 0.22, ease: [0.22, 0.82, 0.24, 1] }
+}
+
+// Shared reduced-motion preference for interaction primitives that need to
+// disable springs/transitions at the JavaScript level.
+export function useReducedMotion() {
+  const read = () => {
+    try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches } catch { return false }
+  }
+  const [reduced, setReduced] = React.useState(read)
+  React.useEffect(() => {
+    let media
+    try { media = window.matchMedia('(prefers-reduced-motion: reduce)') } catch { return undefined }
+    const onChange = (event) => setReduced(event.matches)
+    media.addEventListener?.('change', onChange)
+    return () => media.removeEventListener?.('change', onChange)
+  }, [])
+  return reduced
 }

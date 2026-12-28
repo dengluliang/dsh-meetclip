@@ -288,7 +288,15 @@ function recordScene() {
 
 function PackScene() {
   const [open, setOpen] = React.useState(false)
-  const pack = { id: 'pack-demo', title: '测试卡包', members: [], created_at: 1793000000, updated_at: 1793000000 }
+  const pack = {
+    id: 'pack-demo', title: '测试卡包', created_at: 1793000000, updated_at: 1793000000,
+    members: [
+      { type: 'note', id: 'n1', kind: 'note', title: '便利签：整理发布会议程', created_at: 1793000000 },
+      { type: 'session', id: 's1', kind: 'live', title: '小鹏科技日 · 精华回放', status: 'done', duration: 272, created_at: 1793000000 },
+      { type: 'doc', id: 'd1', doc_type: 'wechat', site: '差评', title: '公众号文章：发布会速览', has_content: true, created_at: 1793000000 },
+      { type: 'batch', id: 'b1', title: '批量视频：产品测评合集', count: 3, active: 0, created_at: 1793000000 }
+    ]
+  }
   return (
     <div style={{ padding: 28 }}>
       <button id="open-pack" type="button" className="mc-button" onClick={() => setOpen(true)}>打开卡包</button>

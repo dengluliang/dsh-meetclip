@@ -312,7 +312,7 @@ try {
   await mouseClick('#open-pack')
   await dialogOpen('.mc-ui-dialog.mc-pack-modal')
   check(await evaluate(`document.querySelector('.mc-ui-dialog.mc-pack-modal')?.getAttribute('aria-label')?.includes('测试卡包')`), 'pack overlay renders in the unified dialog')
-  check((await text('.mc-pack-modal-empty')).includes('空卡包'), 'pack overlay keeps its empty-state content')
+  check(await count('.mc-pack-modal .mc-ui-sortable-row') === 4, 'pack overlay renders four sortable members')
   check(await evaluate(`document.querySelector('.mc-ui-dialog.mc-pack-modal').getBoundingClientRect().width >= 900`), 'pack overlay keeps its wide layout')
   await waitFor(() => active('.mc-ui-dialog.mc-pack-modal'), 'pack dialog focus')
   await screenshot('phase3-pack-dialog.png')

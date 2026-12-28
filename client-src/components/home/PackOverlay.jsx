@@ -1,7 +1,9 @@
 import { clock, dateTime, kindInfo, statusText } from '../../lib/format.js'
-import { movePackMember, packMemberKey } from './pack-model.js'
+import { packMemberKey } from './pack-model.js'
 import { packMemberMenuItems } from './pack-member-menu.js'
 import { Dialog } from '../../interaction/dialog.jsx'
+import { SortableStack } from '../../interaction/sortable.jsx'
+import { useReducedMotion } from '../../interaction/motion.js'
 
 function memberLabel(member) {
   if (!member) return ''
@@ -70,20 +72,14 @@ export function PackOverlay({
   const inputRef = React.useRef(null)
   const closeButtonRef = React.useRef(null)
   const cancelRef = React.useRef(false)
-  const reorderRef = React.useRef(null)
-  const bodyClassRef = React.useRef(false)
-  const rowRefs = React.useRef(new Map())
-  const ghostRef = React.useRef(null)
-  const suppressClickRef = React.useRef(new Map())
+  const draggingRef = React.useRef(false)
   const [title, setTitle] = React.useState(pack?.title || '')
   const [saving, setSaving] = React.useState(false)
   const [order, setOrder] = React.useState(() => (Array.isArray(pack?.members) ? pack.members : []))
   const orderRef = React.useRef(order)
   orderRef.current = order
-  const [pendingKey, setPendingKey] = React.useState('')
-  const [draggingKey, setDraggingKey] = React.useState('')
-  const [dropTarget, setDropTarget] = React.useState(null)
   const [savingOrder, setSavingOrder] = React.useState(false)
+  const reduced = useReducedMotion()
 
   React.useEffect(() => {
     setTitle(pack?.title || '')
@@ -92,11 +88,11 @@ export function PackOverlay({
   // 服务端顺序变化（加/移成员、另一窗口或重新排序成功）时同步本地顺序；
   // 拖动和保存期间不覆盖用户正在操作的列表。
   React.useEffect(() => {
-    if (reorderRef.current || pendingKey || draggingKey || savingOrder) return
+    if (draggingRef.current || savingOrder) return
     const next = Array.isArray(pack?.members) ? pack.members : []
     orderRef.current = next
     setOrder(next)
-  }, [pack?.id, pack?.members, pendingKey, draggingKey, savingOrder])
+  }, [pack?.id, pack?.members, savingOrder])
 
   React.useEffect(() => {
     if (!renameFocus) return
@@ -112,207 +108,31 @@ export function PackOverlay({
     // 拖拽排序中的 Esc 只取消排序，不关闭整个卡包。
     if (document.activeElement === inputRef.current) return
     if (menuOpen) return
-    if (reorderRef.current) {
-      cancelReorder()
-      return
-    }
+    if (draggingRef.current) return
     onClose?.()
   }
 
-  React.useEffect(() => () => {
-    removeGhost()
-    if (bodyClassRef.current) {
-      document.body.classList.remove('mc-pack-reordering')
-      bodyClassRef.current = false
-    }
-  }, [])
-
-  function setBodyReordering(on) {
-    bodyClassRef.current = on
-    try {
-      if (on) document.body.classList.add('mc-pack-reordering')
-      else document.body.classList.remove('mc-pack-reordering')
-    } catch {}
-  }
-
-  function removeGhost() {
-    const ghost = ghostRef.current
-    ghostRef.current = null
-    try { ghost?.remove?.() } catch {}
-  }
-
-  function createGhost(current) {
-    removeGhost()
-    const card = current?.card
-    const layer = typeof document !== 'undefined' ? document.body : null
-    if (!card || !layer?.appendChild) return
-    const rect = current.rect
-    const clone = card.cloneNode(true)
-    clone.classList.add('mc-pack-drag-ghost')
-    clone.setAttribute('aria-hidden', 'true')
-    clone.style.width = `${rect.width}px`
-    clone.style.height = `${rect.height}px`
-    clone.style.left = `${rect.left}px`
-    clone.style.top = `${rect.top}px`
-    clone.style.margin = '0'
-    clone.style.pointerEvents = 'none'
-    layer.appendChild(clone)
-    ghostRef.current = clone
-  }
-
-  function moveGhost(event, current) {
-    const ghost = ghostRef.current
-    if (!ghost) return
-    ghost.style.left = `${event.clientX - current.grabX}px`
-    ghost.style.top = `${event.clientY - current.grabY}px`
-  }
-
-  React.useEffect(() => {
-    if (!pendingKey) return undefined
-    const key = pendingKey
-
-    function onMove(event) {
-      const current = reorderRef.current
-      if (!current || current.key !== key) return
-      const distance = Math.hypot(event.clientX - current.startX, event.clientY - current.startY)
-      if (!current.moved && distance < 7) return
-      if (!current.moved) {
-        current.moved = true
-        try { event.preventDefault?.() } catch {}
-        setBodyReordering(true)
-        setDraggingKey(key)
-        createGhost(current)
-      }
-      moveGhost(event, current)
-
-      const row = document.elementFromPoint(event.clientX, event.clientY)?.closest?.('[data-pack-member-key]')
-      if (!row) {
-        current.drop = null
-        setDropTarget((previous) => (previous ? null : previous))
-        return
-      }
-      const targetKey = row.getAttribute('data-pack-member-key')
-      if (!targetKey || targetKey === current.key) {
-        current.drop = null
-        setDropTarget((previous) => (previous ? null : previous))
-        return
-      }
-      const index = orderRef.current.findIndex((member) => packMemberKey(member) === targetKey)
-      if (index < 0) {
-        current.drop = null
-        setDropTarget((previous) => (previous ? null : previous))
-        return
-      }
-      const card = row.querySelector('.mc-pack-row-card') || row
-      const box = card.getBoundingClientRect()
-      const after = event.clientY > box.top + box.height / 2
-      const drop = {
-        key: targetKey,
-        index,
-        after,
-        left: box.left,
-        top: after ? box.bottom + 7 : box.top - 7,
-        width: box.width
-      }
-      current.drop = drop
-      setDropTarget((previous) => {
-        if (previous
-          && previous.key === drop.key
-          && previous.after === drop.after
-          && previous.left === drop.left
-          && previous.top === drop.top
-          && previous.width === drop.width) return previous
-        return drop
-      })
-    }
-
-    function onUp() {
-      void finishReorder()
-    }
-    function onCancel() {
-      cancelReorder()
-    }
-
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onCancel)
-    window.addEventListener('blur', onCancel)
-    return () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onCancel)
-      window.removeEventListener('blur', onCancel)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingKey])
-
-  async function finishReorder() {
-    const current = reorderRef.current
-    reorderRef.current = null
-    removeGhost()
-    setBodyReordering(false)
-    setPendingKey('')
-    setDraggingKey('')
-    setDropTarget(null)
-    if (!current) return
-    if (!current.moved) return
-
-    // 拖动结束后浏览器仍可能派发一次 click；用一次性开关吞掉，避免误打开卡片。
-    suppressClickRef.current.set(current.key, true)
-    setTimeout(() => suppressClickRef.current.delete(current.key), 0)
-
-    if (!current.drop) return
-    const next = movePackMember(orderRef.current, current.key, current.drop.index, current.drop.after)
-    if (next === orderRef.current) return
+  async function handleReorder(next) {
+    if (busy || savingOrder) return
+    const previous = orderRef.current
     orderRef.current = next
     setOrder(next)
     if (typeof onReorder !== 'function') return
     setSavingOrder(true)
-    const original = current.original
     try {
       const ok = await onReorder(next)
-      if (!ok) {
-        orderRef.current = original
-        setOrder(original)
+      if (!ok && orderRef.current === next) {
+        orderRef.current = previous
+        setOrder(previous)
       }
     } catch {
-      orderRef.current = original
-      setOrder(original)
+      if (orderRef.current === next) {
+        orderRef.current = previous
+        setOrder(previous)
+      }
     } finally {
       setSavingOrder(false)
     }
-  }
-
-  function cancelReorder() {
-    reorderRef.current = null
-    removeGhost()
-    setBodyReordering(false)
-    setPendingKey('')
-    setDraggingKey('')
-    setDropTarget(null)
-  }
-
-  function startPendingDrag(event, key) {
-    if (event.button !== 0 || busy || savingOrder || reorderRef.current) return
-    if (event.target?.closest?.('.mc-pack-row-tools, input, textarea, select, label, a, [contenteditable="true"]')) return
-    const row = rowRefs.current.get(key)
-    if (!row) return
-    const card = row.querySelector('.mc-pack-row-card') || row
-    const rect = card.getBoundingClientRect()
-    reorderRef.current = {
-      key,
-      startX: event.clientX,
-      startY: event.clientY,
-      grabX: event.clientX - rect.left,
-      grabY: event.clientY - rect.top,
-      row,
-      card,
-      rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
-      moved: false,
-      drop: null,
-      original: orderRef.current.slice()
-    }
-    setPendingKey(key)
   }
 
   async function commitTitle() {
@@ -406,7 +226,7 @@ export function PackOverlay({
               }}
             />
             <span className="mc-foot-meta">
-              {count} 张卡片 · 按住卡片拖动排序 · 更新 {dateTime(pack.updated_at || pack.created_at)}
+              {count} 张卡片 · 悬停后拖左上角手柄排序 / 聚焦手柄按空格与方向键 · 更新 {dateTime(pack.updated_at || pack.created_at)}
               {busy || saving || savingOrder ? ' · 正在保存…' : ''}
             </span>
           </div>
@@ -419,27 +239,27 @@ export function PackOverlay({
             <p>把墙面上的卡片拖到这张卡包上，就会收进来。</p>
           </div>
         ) : (
-          <div className="mc-pack-card-grid">
-            {members.map((member) => {
+          <SortableStack
+            layout="grid"
+            className="mc-pack-card-grid"
+            items={members}
+            getId={packMemberKey}
+            getLabel={(member) => member?.title || memberLabel(member)}
+            onReorder={handleReorder}
+            reduced={reduced}
+            disabled={busy || savingOrder}
+            ariaLabel="卡包成员，可拖动排序"
+            onDragStart={() => { draggingRef.current = true }}
+            onDragEnd={() => { draggingRef.current = false }}
+            onDragCancel={() => { draggingRef.current = false }}
+            renderItem={(member) => {
               const key = packMemberKey(member)
               const entry = memberEntries?.get?.(key) || null
               return (
                 <div
-                  key={key}
-                  className={`mc-pack-row${draggingKey === key ? ' is-dragging' : ''}`}
+                  className="mc-pack-row"
                   data-pack-member-key={key}
                   data-type={member.type}
-                  ref={(node) => {
-                    if (node) rowRefs.current.set(key, node)
-                    else rowRefs.current.delete(key)
-                  }}
-                  onPointerDown={(event) => startPendingDrag(event, key)}
-                  onClickCapture={(event) => {
-                    if (!suppressClickRef.current.get(key)) return
-                    suppressClickRef.current.delete(key)
-                    event.preventDefault()
-                    event.stopPropagation()
-                  }}
                   onContextMenuCapture={(event) => openMemberMenu(member, event)}>
                   <div className="mc-pack-row-card">
                     {entry && typeof renderEntry === 'function'
@@ -453,8 +273,8 @@ export function PackOverlay({
                   </div>
                 </div>
               )
-            })}
-          </div>
+            }}
+          />
         )}
 
         <div className="mc-modal-actions mc-pack-modal-actions">
@@ -470,15 +290,6 @@ export function PackOverlay({
           <button type="button" className="mc-button" data-variant="primary" onClick={onClose}>关闭</button>
         </div>
       </Dialog>
-      {dropTarget ? (
-        <div
-          className="mc-pack-drop-marker"
-          style={{ left: dropTarget.left, top: dropTarget.top, width: dropTarget.width }}
-          aria-hidden="true">
-          <span className="mc-pack-drop-line" />
-          <span className="mc-pack-drop-pill">插入到这里</span>
-        </div>
-      ) : null}
     </>
   )
 }

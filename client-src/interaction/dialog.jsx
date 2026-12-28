@@ -6,21 +6,7 @@ import { createPortal } from 'react-dom'
 import {
   FloatingFocusManager, FloatingOverlay, useDismiss, useFloating, useInteractions, useRole
 } from '@floating-ui/react'
-
-function useReducedMotionPreference() {
-  const read = () => {
-    try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches } catch { return false }
-  }
-  const [reduced, setReduced] = React.useState(read)
-  React.useEffect(() => {
-    let media
-    try { media = window.matchMedia('(prefers-reduced-motion: reduce)') } catch { return undefined }
-    const onChange = (event) => setReduced(event.matches)
-    media.addEventListener?.('change', onChange)
-    return () => media.removeEventListener?.('change', onChange)
-  }, [])
-  return reduced
-}
+import { useReducedMotion } from './motion.js'
 
 /* ------------------------------------------------------------------ */
 /* Dialog — one floating-layer implementation for every MeetClip modal */
@@ -31,7 +17,7 @@ export function Dialog({
   initialFocus, closeOnOutside = true, dismissOnEscape = true, labelledBy, describedBy,
   contentProps = {}
 }) {
-  const reduced = useReducedMotionPreference()
+  const reduced = useReducedMotion()
   const exitDuration = reduced ? 0 : 160
   const [mounted, setMounted] = React.useState(open)
   // Start as closed so a Dialog that is conditionally mounted with open=true

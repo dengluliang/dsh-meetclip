@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-28T08:41:28.819Z",
+  "generatedAt": "2026-12-28T09:12:49.036Z",
   "passed": 30,
   "checks": [
     "help dialog renders its content",
@@ -23,7 +23,7 @@
     "retranscribe options open in the unified dialog",
     "retranscribe options: Esc closes the dialog",
     "pack overlay renders in the unified dialog",
-    "pack overlay keeps its empty-state content",
+    "pack overlay renders four sortable members",
     "pack overlay keeps its wide layout",
     "pack: Esc closes and returns focus to its opener",
     "batch overlay renders in the unified dialog",
