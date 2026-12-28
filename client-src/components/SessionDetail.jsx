@@ -18,7 +18,8 @@ import { LoginRequiredNotice } from './login/LoginRequiredNotice.jsx'
 import { RetranscribeDialog } from './RetranscribeDialog.jsx'
 import { MinutesNotesPanel } from './MinutesNotesPanel.jsx'
 import { SpeakersPanel } from './SpeakersPanel.jsx'
-import { ContextMenu, useContextMenu } from './ContextMenu.jsx'
+import { ContextMenuOverlay as ContextMenu, Menu, useContextMenu } from '../interaction/menu.jsx'
+import { notify } from '../interaction/runtime.js'
 import { copyImageFromUrl } from '../lib/clipboard-image.js'
 import {
   clock, dateTime, duration, kindInfo, mergeTranscripts, speakerName, statusTone,
@@ -77,13 +78,11 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   const [exportData, setExportData] = React.useState(null)
   const [exporting, setExporting] = React.useState(false)
   const [actionBusy, setActionBusy] = React.useState('')
-  const [toast, setToast] = React.useState(null)
   const [confirm, setConfirm] = React.useState(null)
   const [lightbox, setLightbox] = React.useState(null)
   const [pendingSeek, setPendingSeek] = React.useState(null)
   const [editingTitle, setEditingTitle] = React.useState(false)
   const [titleDraft, setTitleDraft] = React.useState('')
-  const [menuOpen, setMenuOpen] = React.useState(false)
   const [showGaps, setShowGaps] = React.useState(false)
   const [findOpen, setFindOpen] = React.useState(false)
   const [findQuery, setFindQuery] = React.useState('')
@@ -467,12 +466,6 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     }
   }, [pendingSeek, detail])
 
-  React.useEffect(() => {
-    if (!toast) return undefined
-    const timer = setTimeout(() => setToast(null), 6000)
-    return () => clearTimeout(timer)
-  }, [toast])
-
   // 跟读只滚转写列表自己，不能动外层列：以前用 scrollIntoView 会把整列连同播放器一起
   // 滚走，播放器一离开视口，时间轴就点不到了。
   React.useEffect(() => {
@@ -546,10 +539,9 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
       const root = document.querySelector('.mc-root')
       const inside = root && target && root.contains(target)
       if (event.key === 'Escape') {
-        if (lightbox || menuOpen || findOpen) {
+        if (lightbox || findOpen) {
           event.preventDefault()
           setLightbox(null)
-          setMenuOpen(false)
           setFindOpen(false)
           return
         }
@@ -850,7 +842,10 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   }
 
   function showToast(text, action = null) {
-    setToast({ text, action })
+    notify.info(String(text || ''), {
+      duration: 6000,
+      action: action ? { label: action.label, onClick: action.run } : undefined
+    })
   }
 
   // The transcript is a reading surface first: dragging across rows must select
@@ -1176,7 +1171,6 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   }
 
   async function makeDuplicate() {
-    setMenuOpen(false)
     try {
       const created = await duplicateSession(sessionId)
       onCreated?.(created.id)
@@ -1187,7 +1181,6 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   }
 
   function removeRecord() {
-    setMenuOpen(false)
     askConfirm({
       title: t('detail.delete'),
       body: t('detail.deleteBody'),
@@ -1213,7 +1206,6 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
   function openFind() {
     setTab('content')
     setFindOpen(true)
-    setMenuOpen(false)
   }
 
   async function act(label, operation, message) {
@@ -1408,6 +1400,36 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
     ]
   }
 
+  const moreMenuItems = [
+    ...(!active && partial ? [
+      { id: 'fill-missing', type: 'item', label: t('detail.fillMissingMenu').replace('{count}', String(missingCount)), onSelect: confirmResume },
+      { id: 'sep-missing', type: 'separator' }
+    ] : []),
+    { id: 'export', type: 'item', label: exporting ? t('status.loading') : '导出 Markdown / 字幕 / Word…', disabled: exporting, onSelect: openExport },
+    { id: 'find', type: 'item', label: t('detail.find'), onSelect: openFind },
+    { id: 'refresh', type: 'item', label: t('common.refresh'), onSelect: () => load(false) },
+    { id: 'sep-top', type: 'separator' },
+    { id: 'rename', type: 'item', label: t('detail.rename'), onSelect: () => { setTitleDraft(view.title || ''); setEditingTitle(true) } },
+    { id: 'duplicate', type: 'item', label: t('detail.duplicate'), disabled: kind === 'link_video' || active, onSelect: makeDuplicate },
+    ...(canResumeLive ? [{
+      id: 'resume', type: 'item', label: '继续录制…', disabled: Boolean(actionBusy),
+      onSelect: () => askConfirm({
+        title: '继续录制',
+        body: '新录的内容会接在这条记录已有媒体后面，结束时自动拼接，不新建记录；断档时间会写进笔记。',
+        label: '继续录制',
+        run: () => act('resume', () => resumeSession(sessionId), '已开始继续录制')
+      })
+    }] : []),
+    ...(view.source_url ? [{ id: 'copy-live', type: 'item', label: '复制直播链接', onSelect: copyLiveLink }] : []),
+    { id: 'reveal', type: 'item', label: '在 Finder 中显示', onSelect: revealRecordDir },
+    ...(!active && detail?.media_path ? [
+      { id: 'sep-restart', type: 'separator' },
+      { id: 'restart', type: 'item', label: `${t('detail.restart')}…`, onSelect: confirmRestart }
+    ] : []),
+    { id: 'sep-bottom', type: 'separator' },
+    { id: 'delete', type: 'item', label: t('detail.delete'), danger: true, onSelect: removeRecord }
+  ]
+
   return (
     <div className="mc-detail" tabIndex={0}>
       <header className="mc-detail-head">
@@ -1500,54 +1522,12 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
             </button>
           ) : null}
           <div className="mc-more">
-            <button type="button" className="mc-button mc-button-small" onClick={() => setMenuOpen((value) => !value)}>
-              {t('detail.more')}
-            </button>
-            {menuOpen ? (
-              <div className="mc-menu" role="menu">
-                {!active && partial ? (
-                  <>
-                    <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); confirmResume() }}>
-                      {t('detail.fillMissingMenu').replace('{count}', String(missingCount))}
-                    </button>
-                    <div className="mc-menu-sep" />
-                  </>
-                ) : null}
-                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); openExport() }} disabled={exporting}>{exporting ? t('status.loading') : '导出 Markdown / 字幕 / Word…'}</button>
-                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); openFind() }}>{t('detail.find')}</button>
-                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); load(false) }}>{t('common.refresh')}</button>
-                <div className="mc-menu-sep" />
-                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setTitleDraft(view.title || ''); setEditingTitle(true) }}>{t('detail.rename')}</button>
-                <button type="button" role="menuitem" disabled={kind === 'link_video' || active}
-                  onClick={makeDuplicate}>{t('detail.duplicate')}</button>
-                {canResumeLive ? (
-                  <button type="button" role="menuitem" disabled={Boolean(actionBusy)}
-                    onClick={() => {
-                      setMenuOpen(false)
-                      askConfirm({
-                        title: '继续录制',
-                        body: '新录的内容会接在这条记录已有媒体后面，结束时自动拼接，不新建记录；断档时间会写进笔记。',
-                        label: '继续录制',
-                        run: () => act('resume', () => resumeSession(sessionId), '已开始继续录制')
-                      })
-                    }}>
-                    继续录制…
-                  </button>
-                ) : null}
-                {view.source_url ? <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); copyLiveLink() }}>复制直播链接</button> : null}
-                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); revealRecordDir() }}>在 Finder 中显示</button>
-                {!active && detail?.media_path ? (
-                  <>
-                    <div className="mc-menu-sep" />
-                    <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); confirmRestart() }}>
-                      {t('detail.restart')}…
-                    </button>
-                  </>
-                ) : null}
-                <div className="mc-menu-sep" />
-                <button type="button" role="menuitem" className="mc-menu-danger" onClick={removeRecord}>{t('detail.delete')}</button>
-              </div>
-            ) : null}
+            <Menu
+              label={t('detail.more')}
+              align="end"
+              trigger={<button type="button" className="mc-button mc-button-small">{t('detail.more')}</button>}
+              items={moreMenuItems}
+            />
           </div>
           <button type="button" className="mc-icon-button" onClick={() => setShowInspector((value) => !value)}
             aria-label={showInspector ? '隐藏检查器' : '显示检查器'} title={showInspector ? '隐藏检查器（⌥⌘I）' : '显示检查器（⌥⌘I）'}>▤</button>
@@ -2075,13 +2055,6 @@ export function SessionDetail({ sessionId, summary, t, backendStopped, onBackend
 
       <ContextMenu menu={menu} onClose={closeMenu} />
 
-      {toast ? (
-        <div className="mc-toast" role="status">
-          <span>{toast.text}</span>
-          {toast.action ? <button type="button" className="mc-toast-action" onClick={toast.action.run}>{toast.action.label}</button> : null}
-          <button type="button" onClick={() => setToast(null)} aria-label="关闭">×</button>
-        </div>
-      ) : null}
     </div>
   )
 }

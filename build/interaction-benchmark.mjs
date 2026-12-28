@@ -245,10 +245,13 @@ try {
   result.pageErrors = pageErrors
   const evidenceDir = path.join(root, 'evidence')
   mkdirSync(evidenceDir, { recursive: true })
-  writeFileSync(path.join(evidenceDir, 'baseline-performance.json'), JSON.stringify(result, null, 2) + '\n')
+  // BENCH_OUT lets follow-up phases keep their own result without
+  // overwriting the Phase 0 baseline evidence used for comparison.
+  const outputName = process.env.BENCH_OUT || 'baseline-performance.json'
+  writeFileSync(path.join(evidenceDir, outputName), JSON.stringify(result, null, 2) + '\n')
   console.log(JSON.stringify(result.scenarios, null, 2))
   if (pageErrors.length) console.log('Page errors:', pageErrors)
-  console.log('baseline-performance.json written')
+  console.log(`${outputName} written`)
 } finally {
   try { socket?.close() } catch {}
   try { chrome.kill('SIGTERM') } catch {}

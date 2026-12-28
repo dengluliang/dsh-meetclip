@@ -5,7 +5,7 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import interactionCss from '../client-src/interaction/interaction.css'
 import {
-  ConfirmDialog, ContextMenuArea, Dialog, Menu, Popover, Tooltip, notify
+  ConfirmDialog, ContextMenuArea, ContextMenuOverlay, Dialog, Menu, Popover, Tooltip, notify, useContextMenu
 } from '../client-src/interaction/index.jsx'
 import { SortableStack } from '../client-src/interaction/sortable.jsx'
 import { InteractionHost } from '../client-src/interaction/host.jsx'
@@ -69,6 +69,7 @@ function Fixture() {
   const [items, setItems] = React.useState([
     { id: 'a', label: '卡片 A' }, { id: 'b', label: '卡片 B' }, { id: 'c', label: '卡片 C' }
   ])
+  const legacyMenu = useContextMenu()
 
   React.useEffect(() => { window.__layerPreviewReady = true }, [])
 
@@ -128,6 +129,16 @@ function Fixture() {
         <ContextMenuArea items={contextItems}>
           <div id="ctx-area" tabIndex={0}>右键这个区域</div>
         </ContextMenuArea>
+        <div id="legacy-ctx-area" tabIndex={0}
+          onContextMenu={(event) => legacyMenu.open(event, [
+            { label: '旧式菜单项', hint: '从坐标打开', onSelect: () => setToastResult('旧式菜单已选') },
+            { separator: true },
+            { label: '危险项（演示）', danger: true, onSelect: () => setToastResult('已选危险项') }
+          ])}
+          style={{ display: 'flex', width: 220, height: 64, alignItems: 'center', justifyContent: 'center', border: '1px dashed rgba(0,0,0,.2)', borderRadius: 12, fontSize: 12, color: '#6b6b70' }}
+        >
+          右键（坐标菜单）
+        </div>
       </div>
       <div className="row">
         <SortableStack
@@ -189,6 +200,7 @@ function Fixture() {
         onSelect={(item) => { setSearchResult(item.label); setSearchOpen(false) }}
       />
       <InteractionHost />
+      <ContextMenuOverlay menu={legacyMenu.menu} onClose={legacyMenu.close} />
     </div>
   )
 }

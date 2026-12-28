@@ -14,6 +14,7 @@ import { HomePage } from './home/HomePage.jsx'
 import { Deferred } from './Deferred.jsx'
 import { HelpDialog } from './HelpDialog.jsx'
 import { closeSettings, getSettingsRequest, subscribeSettings } from '../lib/settings-bus.js'
+import { notify } from '../interaction/runtime.js'
 
 export function Panel({ t }) {
   const [data, setData] = React.useState(null)
@@ -31,7 +32,10 @@ export function Panel({ t }) {
   const [homeRevision, setHomeRevision] = React.useState(0)
   const [searchOpen, setSearchOpen] = React.useState(false)
   const [searchQuery, setSearchQuery] = React.useState('')
-  const [notice, setNotice] = React.useState('')
+  const showNotice = React.useCallback((message) => {
+    if (!message) return
+    notify.info(String(message), { duration: 4000 })
+  }, [])
   const [setupMode, setSetupMode] = React.useState(false)
   const [forceSetup, setForceSetup] = React.useState(false)
   const [settingsRequest, setSettingsRequest] = React.useState(getSettingsRequest)
@@ -115,26 +119,20 @@ export function Panel({ t }) {
       setBatchFocus(null)
       setRevision((value) => value + 1)
       setHomeRevision((value) => value + 1)
-      if (result?.switched === false) setNotice(`当前已经在「${entry.name}」`)
-      else setNotice(`已切换到「${entry.name}」`)
+      if (result?.switched === false) showNotice(`当前已经在「${entry.name}」`)
+      else showNotice(`已切换到「${entry.name}」`)
     } catch (failure) {
       if (failure?.data?.code === 'library_busy') {
         setLibraryTarget(entry)
         setLibraryWork(failure.data?.detail?.work || [])
       } else {
-        setNotice(failure?.message || String(failure))
+        showNotice(failure?.message || String(failure))
       }
     } finally {
       endEngineRestart()
       setLibraryBusy(false)
     }
   }, [libraryBusy])
-
-  React.useEffect(() => {
-    if (!notice) return undefined
-    const timer = setTimeout(() => setNotice(''), 4000)
-    return () => clearTimeout(timer)
-  }, [notice])
 
   React.useEffect(() => {
     function onKey(event) {
@@ -183,7 +181,7 @@ export function Panel({ t }) {
     if (kind === 'doc' && target.url) {
       setSearchOpen(false)
       setSearchQuery('')
-      openExternal('url', target.url).catch((failure) => setNotice(failure?.message || '无法打开链接'))
+      openExternal('url', target.url).catch((failure) => showNotice(failure?.message || '无法打开链接'))
       return
     }
     if (kind === 'pack' && target.pack_id) {
@@ -201,7 +199,7 @@ export function Panel({ t }) {
       return
     }
     if (!target.session_id) {
-      setNotice('无法定位该结果。')
+      showNotice('无法定位该结果。')
       return
     }
     setSearchOpen(false)
@@ -219,9 +217,9 @@ export function Panel({ t }) {
     if (payload && typeof payload === 'object' && payload.kind === 'doc') {
       const card = payload.card || {}
       const name = card.title || '链接卡片'
-      if (payload.warning) setNotice(`已登记链接卡片《${name}》：${payload.warning}`)
-      else if (payload.link_only) setNotice(`已登记链接卡片《${name}》，首页摘录墙和会话 @ 都能看到。`)
-      else setNotice(`已生成会摘卡片《${name}》，首页摘录墙和会话 @ 都能看到。`)
+      if (payload.warning) showNotice(`已登记链接卡片《${name}》：${payload.warning}`)
+      else if (payload.link_only) showNotice(`已登记链接卡片《${name}》，首页摘录墙和会话 @ 都能看到。`)
+      else showNotice(`已生成会摘卡片《${name}》，首页摘录墙和会话 @ 都能看到。`)
       return
     }
     if (payload && typeof payload === 'object' && payload.batch) {
@@ -232,7 +230,7 @@ export function Panel({ t }) {
         const parts = [`已加入 ${summary.added || 0} 条`]
         if (summary.skipped) parts.push(`自动跳过 ${summary.skipped} 条重复`)
         if (summary.failed) parts.push(`${summary.failed} 条失败`)
-        setNotice(parts.join('，'))
+        showNotice(parts.join('，'))
       }
       return
     }
@@ -250,7 +248,7 @@ export function Panel({ t }) {
         const shown = failedNames.slice(0, 2).join('、')
         parts.push(`${summary.failed} 个失败${shown ? `：${shown}${failedNames.length > 2 ? ' 等' : ''}` : ''}`)
       }
-      setNotice(parts.join('，'))
+      showNotice(parts.join('，'))
       if (payload.pack?.id) setPackFocus({ id: payload.pack.id, nonce: Date.now() })
       return
     }
@@ -258,7 +256,7 @@ export function Panel({ t }) {
     if (!id) return
     const summary = payload && typeof payload === 'object' ? payload.summary : null
     if (summary?.skipped || summary?.failed) {
-      setNotice([summary.skipped ? `自动跳过 ${summary.skipped} 条重复` : '',
+      showNotice([summary.skipped ? `自动跳过 ${summary.skipped} 条重复` : '',
         summary.failed ? `${summary.failed} 条失败` : ''].filter(Boolean).join('，'))
     }
     openRecord({ id, title: '正在处理…' })
@@ -367,7 +365,7 @@ export function Panel({ t }) {
             setNewInitialKind(kind)
             setNewOpen(true)
           }}
-          onToast={setNotice}
+          onToast={showNotice}
           onCaptureCreated={handleCaptureCreated}
           batchFocus={batchFocus}
           onBatchFocusHandled={() => setBatchFocus(null)}
@@ -431,8 +429,6 @@ export function Panel({ t }) {
           </div>
         </div>
       ) : null}
-
-      {notice ? <div className="mc-banner">{notice}</div> : null}
 
       {settingsRequest && !setupBlocked && !forceSetup ? (
         <Deferred

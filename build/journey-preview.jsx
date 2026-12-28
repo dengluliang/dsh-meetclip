@@ -1,8 +1,14 @@
 import React from './journey-react.js'
 import { createRoot } from 'react-dom/client'
 import css from '../client-src/styles.css'
+import libraryCss from '../client-src/libraries.css'
+import settingsSpacingCss from '../client-src/settings-spacing.css'
+import updateCss from '../client-src/update.css'
+import backupCss from '../client-src/backup.css'
+import interactionCss from '../client-src/interaction/interaction.css'
 import { translator } from '../client-src/lib/i18n.js'
 import { Panel } from '../client-src/components/Panel.jsx'
+import { InteractionHost } from '../client-src/interaction/host.jsx'
 import { Settings } from '../client-src/components/Settings.jsx'
 import { SetupWizard } from '../client-src/components/SetupWizard.jsx'
 import { SetupProgressCards } from '../client-src/components/home/SetupProgressCards.jsx'
@@ -11,7 +17,9 @@ import { DocCardForm } from '../client-src/components/capture/DocCardForm.jsx'
 import { SessionDetail } from '../client-src/components/SessionDetail.jsx'
 
 const style = document.createElement('style')
-style.textContent = css
+// Mirror the production entry: the main bundle installs every stylesheet and
+// mounts the single interaction host from the shell overlay.
+style.textContent = css + libraryCss + settingsSpacingCss + updateCss + backupCss + interactionCss
 document.head.append(style)
 
 const params = new URLSearchParams(location.search)
@@ -299,4 +307,4 @@ function App() {
   return panelScene()
 }
 
-createRoot(document.getElementById('root')).render(<App />)
+createRoot(document.getElementById('root')).render(<><App /><InteractionHost /></>)

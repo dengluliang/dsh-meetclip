@@ -726,7 +726,7 @@ export function ScatterCanvas({
 
   function onStageContextMenu(event) {
     if (typeof onBlankContextMenu !== 'function') return
-    if (event.target?.closest?.('.mc-scatter-card, .mc-scatter-hero, .mc-scatter-controls, .mc-note-editor, .mc-scatter-empty, .mc-drop-zone, .mc-pack-hint, .mc-context')) return
+    if (event.target?.closest?.('.mc-scatter-card, .mc-scatter-hero, .mc-scatter-controls, .mc-note-editor, .mc-scatter-empty, .mc-drop-zone, .mc-pack-hint, .mc-ui-menu')) return
     event.preventDefault?.()
     event.stopPropagation?.()
     onBlankContextMenu(event, worldPointOf(event))

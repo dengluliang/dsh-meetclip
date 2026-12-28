@@ -14,7 +14,7 @@
 }
 .mc-lib-trigger:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 .mc-lib-trigger:disabled { cursor: default; opacity: .7; }
-.mc-lib-trigger[data-open='true'] { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.mc-lib-trigger[data-state='open'] { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 
 .mc-lib-dot {
   width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto;
@@ -24,31 +24,7 @@
 .mc-lib-name { overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
 .mc-lib-caret { font-size: var(--mc-fs-xs); opacity: .65; line-height: 1; }
 
-.mc-lib-menu {
-  position: absolute; right: 0; top: calc(100% + 6px); z-index: var(--mc-z-popover);
-  width: 268px; padding: var(--mc-sp-2);
-  border: .5px solid var(--mc-line); border-radius: 14px;
-  background: var(--dsw-alias-bg-layer-2);
-  box-shadow: 0 24px 60px -20px rgb(0 0 0 / .34);
-}
-.mc-lib-menu-head {
-  padding: var(--mc-sp-1) var(--mc-sp-2) var(--mc-sp-2); color: var(--dsw-alias-label-tertiary);
-  font-size: var(--mc-fs-xs); letter-spacing: .02em;
-}
-.mc-lib-item {
-  display: flex; align-items: flex-start; gap: var(--mc-sp-2); width: 100%;
-  padding: var(--mc-sp-2) var(--mc-sp-2); border: 0; border-radius: 9px; background: transparent;
-  color: var(--dsw-alias-label-primary); font: inherit; text-align: left; cursor: pointer;
-}
-.mc-lib-item:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
-.mc-lib-item:disabled { opacity: .45; cursor: default; }
-.mc-lib-item[data-active='true'] { background: color-mix(in srgb, var(--dsw-alias-button-primary-fill) 10%, transparent); }
-.mc-lib-check { width: 13px; flex: 0 0 auto; color: var(--dsw-alias-button-primary-fill); font-size: var(--mc-fs-sm); line-height: 1.5; }
-.mc-lib-item-main { display: flex; flex-direction: column; gap: var(--mc-sp-hair); min-width: 0; }
-.mc-lib-item-name { font-size: var(--mc-fs-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mc-lib-item-meta { font-size: var(--mc-fs-xs); color: var(--dsw-alias-label-tertiary); }
-.mc-lib-sep { height: 1px; margin: var(--mc-sp-1) var(--mc-sp-2); background: var(--mc-line); }
-.mc-lib-action .mc-lib-check { color: var(--dsw-alias-label-tertiary); }
+.mc-ui-menu.mc-lib-menu { width: 268px; min-width: 268px; max-width: calc(100vw - 24px); }
 
 /* 工作区属于另一个资料空间时的提示条 */
 .mc-lib-hint {
@@ -176,7 +152,7 @@
    切换菜单因此会被页面内容压住。抬高顶部条这一层；
    选择器故意写得跟宿主那条一样长，否则拼不过它的优先级。
    base 层 +1：同级都是 base，顶部条要压在同级之上。 */
-.mc-root > *:not(.mc-ambient):not(.mc-modal-layer):not(.mc-context):not(.mc-lightbox).mc-topbar {
+.mc-root > *:not(.mc-ambient):not(.mc-modal-layer):not(.mc-ui-menu):not(.mc-lightbox).mc-topbar {
   z-index: calc(var(--mc-z-base) + 1);
 }
 
@@ -191,4 +167,3 @@
 }
 .mc-lib-modal-title { flex: 1 1 auto; font-size: var(--mc-fs-md); font-weight: 600; }
 .mc-lib-modal > .mc-lib-panel { padding: var(--mc-sp-3) var(--mc-sp-4) var(--mc-sp-4); overflow: auto; }
-

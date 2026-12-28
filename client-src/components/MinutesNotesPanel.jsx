@@ -4,7 +4,7 @@ import {
 } from '../lib/api.js'
 import { Markdown } from '../lib/markdown.jsx'
 import { MeetClipIcon } from './Icon.jsx'
-import { ContextMenu, useContextMenu } from './ContextMenu.jsx'
+import { ContextMenuOverlay as ContextMenu, useContextMenu } from '../interaction/menu.jsx'
 import { MinutesView } from './MinutesView.jsx'
 import { newHighlightId, selectionHighlight, todoKey } from '../lib/minutesInteractions.js'
 import {

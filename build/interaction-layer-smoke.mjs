@@ -215,12 +215,49 @@ try {
   await waitFor(async () => (await activeId()) === 'open-popover', 'popover restores focus')
   check(true, 'popover: Esc closes and restores focus to trigger')
 
+  // Tooltip: hover opens the styled layer (guards against class-name drift).
+  const tip = await evaluate(`(() => {
+    const rect = document.querySelector('#tooltip-trigger').getBoundingClientRect()
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+  })()`)
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: tip.x, y: tip.y })
+  await waitFor(async () => (await count('.mc-ui-tooltip')) === 1, 'tooltip opens on hover', 3000)
+  const tipStyle = await evaluate(`(() => {
+    const el = document.querySelector('.mc-ui-tooltip')
+    const style = getComputedStyle(el)
+    return { cls: el.className, background: style.backgroundColor, padding: style.paddingTop, text: el.textContent }
+  })()`)
+  check(
+    tipStyle.cls.includes('mc-ui-tooltip') && !tipStyle.cls.includes('mc-mc-ui') &&
+    tipStyle.background !== 'rgba(0, 0, 0, 0)' && tipStyle.padding === '5px' &&
+    tipStyle.text.includes('这是统一提示'),
+    'tooltip: uses the unified styled layer'
+  )
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 8, y: 960 })
+
   // Context menu opens on contextmenu and closes with Esc.
   await evaluate(`(() => { const area = document.querySelector('#ctx-area'); area.focus(); area.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 240, button: 2 })); return true })()`)
   await waitFor(async () => (await count('[role="menu"]')) === 1, 'context menu opens')
   await pressKey('Escape')
   await waitFor(async () => (await count('[role="menu"]')) === 0, 'context menu closes')
   check(true, 'context menu: opens on contextmenu and closes with Esc')
+
+  // Imperative legacy-style context menu: opens at pointer coordinates and selects.
+  await evaluate(`(() => {
+    const area = document.querySelector('#legacy-ctx-area')
+    area.focus()
+    area.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 420, clientY: 330, button: 2 }))
+    return true
+  })()`)
+  await waitFor(async () => (await count('[role="menu"]')) === 1, 'imperative context menu opens')
+  const menuRect = await evaluate(`(() => {
+    const rect = document.querySelector('[role="menu"]').getBoundingClientRect()
+    return { left: rect.left, top: rect.top }
+  })()`)
+  check(menuRect.left > 200 && menuRect.top > 150, `imperative context menu anchors near the pointer (${Math.round(menuRect.left)}, ${Math.round(menuRect.top)})`)
+  await mouseClick('[role="menuitem"]', '旧式菜单项')
+  await waitFor(async () => (await text('#toast-result')) === '旧式菜单已选', 'imperative context menu action runs')
+  check(true, 'imperative context menu: opens from coordinates and invokes the legacy action shape')
 
   // SearchSurface: cmdk keyboard path inside our Dialog.
   await mouseClick('#open-search')

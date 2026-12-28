@@ -8,7 +8,8 @@ import {
   consumeRecordFocus, getRecords, refreshRecords, subscribeRecords
 } from '../lib/records-bus.js'
 import { SessionDetail } from './SessionDetail.jsx'
-import { ContextMenu, useContextMenu } from './ContextMenu.jsx'
+import { ContextMenuOverlay as ContextMenu, useContextMenu } from '../interaction/menu.jsx'
+import { notify } from '../interaction/runtime.js'
 
 const FILTERS = ['all', 'live', 'link_video', 'meeting']
 
@@ -46,7 +47,10 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
   const [renameDraft, setRenameDraft] = React.useState('')
   const [starting, setStarting] = React.useState(false)
   const [confirm, setConfirm] = React.useState(null)
-  const [toast, setToast] = React.useState('')
+  const showToast = React.useCallback((message) => {
+    if (!message) return
+    notify.info(String(message), { duration: 4000 })
+  }, [])
   const [health, setHealth] = React.useState({ depsReady: null, asrReady: null })
   const pinnedRef = React.useRef('')
   const revealRef = React.useRef('')
@@ -117,12 +121,6 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
   React.useEffect(() => {
     if (selectedId) localStorage.setItem('meetclip.selected', selectedId)
   }, [selectedId])
-
-  React.useEffect(() => {
-    if (!toast) return undefined
-    const timer = setTimeout(() => setToast(''), 4000)
-    return () => clearTimeout(timer)
-  }, [toast])
 
   React.useEffect(() => {
     let cancelled = false
@@ -216,27 +214,27 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
   async function copyInfo(rows) {
     try {
       await copyText(infoText(rows))
-      setToast(rows.length > 1 ? `已复制 ${rows.length} 条记录信息` : '已复制标题与链接')
+      showToast(rows.length > 1 ? `已复制 ${rows.length} 条记录信息` : '已复制标题与链接')
     } catch (failure) {
-      setToast(failure?.message || '复制失败')
+      showToast(failure?.message || '复制失败')
     }
   }
 
   async function copyLink(session) {
     try {
       await copyText(session.source_url || '')
-      setToast('已复制直播链接')
+      showToast('已复制直播链接')
     } catch (failure) {
-      setToast(failure?.message || '复制失败')
+      showToast(failure?.message || '复制失败')
     }
   }
 
   async function reveal(rows) {
     try {
       for (const row of rows) await revealRecord(row.id)
-      setToast(rows.length > 1 ? `已在 Finder 中显示 ${rows.length} 条记录` : '已在 Finder 中显示记录目录')
+      showToast(rows.length > 1 ? `已在 Finder 中显示 ${rows.length} 条记录` : '已在 Finder 中显示记录目录')
     } catch (failure) {
-      setToast(failure?.message || '无法在 Finder 中显示')
+      showToast(failure?.message || '无法在 Finder 中显示')
     }
   }
 
@@ -254,9 +252,9 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
     try {
       await renameSession(session.id, next)
       await refreshRecords()
-      setToast('已重命名')
+      showToast('已重命名')
     } catch (failure) {
-      setToast(failure?.message || '重命名失败')
+      showToast(failure?.message || '重命名失败')
     }
   }
 
@@ -268,9 +266,9 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
         setSelectedId(created.id)
         setSelectedIds(new Set([created.id]))
       }
-      setToast('已创建副本')
+      showToast('已创建副本')
     } catch (failure) {
-      setToast(failure?.message || '创建副本失败')
+      showToast(failure?.message || '创建副本失败')
     }
   }
 
@@ -290,12 +288,12 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
           setSelectedIds((current) => new Set([...current].filter((id) => !deleted.includes(id))))
           await refreshRecords()
           if (Array.isArray(result?.failed) && result.failed.length) {
-            setToast(`${result.failed.length} 条记录未能删除：${result.failed[0]?.message || '未知原因'}`)
+            showToast(`${result.failed.length} 条记录未能删除：${result.failed[0]?.message || '未知原因'}`)
           } else {
-            setToast('已移到废纸篓')
+            showToast('已移到废纸篓')
           }
         } catch (failure) {
-          setToast(failure?.message || '删除失败')
+          showToast(failure?.message || '删除失败')
         }
       }
     })
@@ -366,7 +364,7 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
       onStatusRefresh?.()
       await refreshRecords({ quiet: false })
     } catch (failure) {
-      setToast(failure?.message || String(failure))
+      showToast(failure?.message || String(failure))
     } finally {
       setStarting(false)
     }
@@ -523,12 +521,6 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
         </div>
       ) : null}
 
-      {toast ? (
-        <div className="mc-toast" role="status">
-          <span>{toast}</span>
-          <button type="button" onClick={() => setToast('')} aria-label="关闭">×</button>
-        </div>
-      ) : null}
     </div>
   )
 }

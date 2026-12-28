@@ -2,7 +2,7 @@ import {
   acceptSpeakerGuess, guessSpeakers, rejectSpeakerGuess, speakersPlan, undoSpeakers, updateSpeakers
 } from '../lib/api.js'
 import { clock } from '../lib/format.js'
-import { ContextMenu, useContextMenu } from './ContextMenu.jsx'
+import { ContextMenuOverlay as ContextMenu, useContextMenu } from '../interaction/menu.jsx'
 
 const COLORS = ['#5b8def', '#d96c8a', '#4aa88b', '#c08a3e', '#8a6fd1', '#3f9fc4', '#c26a4a', '#6d8f3f']
 

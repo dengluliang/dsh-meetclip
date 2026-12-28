@@ -13,7 +13,7 @@ import { packDeletePlan, packDeleteSummary, runPackDelete } from './pack-delete-
 import { CaptureInline } from '../capture/CaptureInline.jsx'
 import { SetupProgressCards } from './SetupProgressCards.jsx'
 import { MAX_MEETING_FILES, filesFromPaths, mergeMeetingFiles } from '../../lib/meetingFiles.js'
-import { ContextMenu, useContextMenu } from '../ContextMenu.jsx'
+import { ContextMenuOverlay as ContextMenu, Menu, useContextMenu } from '../../interaction/menu.jsx'
 import { useClipboardLink } from './useClipboardLink.js'
 import { CARD_FILTERS, RECORD_FILTERS } from '../../lib/kinds.js'
 import { cancelLink, cancelSession, deleteDocCard, deleteMark, deleteSession, deleteSessions, retryLink, revealRecord } from '../../lib/api.js'
@@ -37,7 +37,7 @@ function pasteBusy(target) {
     if (node.isContentEditable) return true
     if (typeof node.closest === 'function' && node.closest(selectors)) return true
   }
-  return Boolean(document.querySelector(`.mc-root ${DIALOG_SELECTOR}, .mc-modal-layer, .mc-note-editor, .mc-context`))
+  return Boolean(document.querySelector(`.mc-root ${DIALOG_SELECTOR}, .mc-modal-layer, .mc-note-editor, .mc-ui-menu`))
 }
 
 // 粘贴落在当前视野中心：散落模式下取画布视口的中央，信息流模式不关心坐标。
@@ -265,10 +265,8 @@ function Hero({ stats, items = [], t, onFilter, onOpenRecord, onCaptureCreated, 
   const [text, setText] = React.useState('')
   const [hint, setHint] = React.useState('')
   const [capture, setCapture] = React.useState(null)
-  const [menuOpen, setMenuOpen] = React.useState(false)
   const [pickingFile, setPickingFile] = React.useState(false)
   const [sending, setSending] = React.useState(false)
-  const plusRef = React.useRef(null)
   const now = new Date()
   const weekdays = '日一二三四五六'
   const hours = stats?.duration ? (stats.duration / 3600).toFixed(1) : '0'
@@ -276,28 +274,7 @@ function Hero({ stats, items = [], t, onFilter, onOpenRecord, onCaptureCreated, 
   const activeCount = Number(stats?.active) || activeItems.length
   const activeTarget = pickActiveTask(activeItems)
 
-  // 菜单开着时点击别处或 Esc 就收起；Esc 后把焦点还给「＋」。
-  React.useEffect(() => {
-    if (!menuOpen) return undefined
-    function onPointer(event) {
-      if (!plusRef.current?.contains(event.target)) setMenuOpen(false)
-    }
-    function onKey(event) {
-      if (event.key !== 'Escape') return
-      event.stopPropagation()
-      setMenuOpen(false)
-      plusRef.current?.querySelector('button')?.focus()
-    }
-    document.addEventListener('pointerdown', onPointer)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('pointerdown', onPointer)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [menuOpen])
-
   function choose(kind) {
-    setMenuOpen(false)
     setHint('')
     if (kind === 'meeting') {
       chooseFile()
@@ -380,29 +357,30 @@ function Hero({ stats, items = [], t, onFilter, onOpenRecord, onCaptureCreated, 
           aria-label={activeTarget ? `打开进行中的记录：${activeTarget.title || activeTarget.id}` : '只看正在进行的任务'}
           onClick={() => (activeTarget ? onOpenRecord?.(activeTarget) : onFilter('active'))}>{activeCount} 条正在进行</button></> : null}
       </h1>
-      <form className="mc-home-capture" data-menu={menuOpen ? 'true' : 'false'} data-capture={capture ? 'true' : 'false'} data-sending={sending ? 'true' : 'false'} onSubmit={submit}>
-        <div className="mc-home-plus-wrap" ref={plusRef}>
-          <button type="button" className="mc-home-plus" data-testid="hero-new-capture"
-            aria-label={t('home.entry.title')} aria-haspopup="menu" aria-expanded={menuOpen}
-            aria-controls="meetclip-new-capture-menu" title={t('home.entry.title')}
-            disabled={pickingFile || Boolean(capture) || sending}
-            onClick={() => setMenuOpen((value) => !value)}>{pickingFile ? '…' : '＋'}</button>
-          {menuOpen ? (
-            <div id="meetclip-new-capture-menu" className="mc-home-plus-menu mc-omnibox-pop" role="menu" aria-label={t('home.entry.title')}>
-              {CAPTURE_ENTRIES.map((entry) => (
-                <button key={entry.kind} type="button" role="menuitem" data-kind={entry.kind} onClick={() => choose(entry.kind)}>
-                  <strong>{t(entry.title)}</strong><span>{t(entry.hint)}</span>
-                </button>
-              ))}
-            </div>
-          ) : null}
+      <form className="mc-home-capture" data-capture={capture ? 'true' : 'false'} data-sending={sending ? 'true' : 'false'} onSubmit={submit}>
+        <div className="mc-home-plus-wrap">
+          <Menu
+            label={t('home.entry.title')}
+            className="mc-home-menu"
+            items={CAPTURE_ENTRIES.map((entry) => ({
+              id: entry.kind,
+              label: t(entry.title),
+              description: t(entry.hint),
+              onSelect: () => choose(entry.kind)
+            }))}
+            trigger={
+              <button type="button" className="mc-home-plus" data-testid="hero-new-capture"
+                aria-label={t('home.entry.title')} title={t('home.entry.title')}
+                disabled={pickingFile || Boolean(capture) || sending}
+              >{pickingFile ? '…' : '＋'}</button>
+            }
+          />
         </div>
         <input value={text} readOnly={Boolean(capture) || sending} data-testid="hero-agent-input"
           onChange={(event) => { setText(event.target.value); if (hint) setHint('') }}
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
               if (capture) closeCapture()
-              else if (menuOpen) setMenuOpen(false)
               return
             }
             if (event.key === 'Enter' && (event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229)) {

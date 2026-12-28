@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-28T06:55:29.389Z",
+  "generatedAt": "2026-12-28T07:55:29.430Z",
   "chromePath": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "total": 19,
-  "passed": 19,
+  "total": 22,
+  "passed": 22,
   "checks": [
     "dialog: initial focus lands on the requested input",
     "dialog: Tab focus stays inside",
@@ -16,12 +16,15 @@
     "menu → dialog: focus lands inside the new dialog",
     "popover: content stays interactive",
     "popover: Esc closes and restores focus to trigger",
+    "tooltip: uses the unified styled layer",
     "context menu: opens on contextmenu and closes with Esc",
+    "imperative context menu anchors near the pointer (422, 326)",
+    "imperative context menu: opens from coordinates and invokes the legacy action shape",
     "search: keyboard Enter selects an item (产品周会)",
     "toast: notification reaches the single host",
     "toast: action button invokes the caller callback",
     "sortable: Space/ArrowDown/Space reorders (a,b,c → b,a,c)",
-    "reduced motion: dialog animation duration collapses (0s)",
+    "reduced motion: dialog animation duration collapses (1e-06s)",
     "no browser runtime errors"
   ],
   "errors": []
