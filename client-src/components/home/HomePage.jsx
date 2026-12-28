@@ -17,6 +17,7 @@ import { ContextMenuOverlay as ContextMenu, Menu, useContextMenu } from '../../i
 import { ConfirmDialog } from '../../interaction/dialog.jsx'
 import { useClipboardLink } from './useClipboardLink.js'
 import { AnimatedNumber } from '../../interaction/AnimatedNumber.jsx'
+import { prefersReducedMotion } from '../../interaction/motion.js'
 import { CARD_FILTERS, RECORD_FILTERS } from '../../lib/kinds.js'
 import { cancelLink, cancelSession, deleteDocCard, deleteMark, deleteSession, deleteSessions, retryLink, revealRecord } from '../../lib/api.js'
 import { openCardAgentDraft, sendPromptToAgent } from '../../lib/agent.js'
@@ -858,7 +859,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
       setTimeout(() => {
         const node = document.querySelector(`[data-batch-id="${batchFocus.id}"]`)
         if (node && typeof node.scrollIntoView === 'function') {
-          node.scrollIntoView({ block: 'center', behavior: 'smooth' })
+          node.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
         }
       }, 120)
     }
@@ -890,7 +891,7 @@ export function HomePage({ t, revision = 0, onOpenRecord, onNewCapture, onToast,
     if (mode === 'feed') {
       setTimeout(() => {
         try {
-          document.querySelector(`[data-note-id="${found.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+          document.querySelector(`[data-note-id="${found.id}"]`)?.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
         } catch {}
       }, 60)
     }

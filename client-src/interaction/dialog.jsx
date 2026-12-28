@@ -30,7 +30,10 @@ export function Dialog({
 
   // Capture the opener before FloatingFocusManager moves focus into the dialog.
   // The dialog content mounts on the render after `open` turns true.
-  React.useLayoutEffect(() => {
+  // Capture before child autoFocus runs in the layout phase; otherwise a
+  // dialog whose first control uses autoFocus records an element inside the
+  // dialog as its opener and focus cannot return to the real trigger.
+  React.useInsertionEffect(() => {
     if (open && !previousOpenRef.current) {
       const active = document.activeElement
       previousFocusRef.current = active && active !== document.body ? active : null
@@ -113,6 +116,22 @@ export function Dialog({
 
   if (!mounted) return null
 
+  // contentProps may add its own key handlers (for example the new-capture
+  // Enter submit). Merge them with Floating UI's dismiss handler instead of
+  // letting contentProps replace it, otherwise Escape stops being stopped at
+  // the dialog and can reach window-level shortcuts underneath.
+  const floatingProps = getFloatingProps()
+  const mergedContentProps = { ...contentProps }
+  for (const key of Object.keys(contentProps)) {
+    if (!key.startsWith('on') || typeof contentProps[key] !== 'function' || typeof floatingProps[key] !== 'function') continue
+    const floating = floatingProps[key]
+    const own = contentProps[key]
+    mergedContentProps[key] = (event) => {
+      floating(event)
+      if (!event?.defaultPrevented) own(event)
+    }
+  }
+
   return createPortal(
     <FloatingOverlay
       lockScroll
@@ -131,8 +150,8 @@ export function Dialog({
           aria-label={label}
           aria-labelledby={labelledBy}
           aria-describedby={describedBy}
-          {...getFloatingProps()}
-          {...contentProps}
+          {...floatingProps}
+          {...mergedContentProps}
         >
           {children}
         </div>

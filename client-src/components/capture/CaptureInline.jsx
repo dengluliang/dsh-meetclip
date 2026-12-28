@@ -134,7 +134,8 @@ export function CaptureInline({ t, type = 'launch', url = '', file = null, files
       onKeyDown={(event) => {
         if (event.key !== 'Enter' || event.shiftKey) return
         const tag = event.target?.tagName
-        if (tag === 'TEXTAREA' || tag === 'SELECT') return
+        if (!(tag === 'INPUT' || event.target?.isContentEditable)) return
+        if (/^(file|checkbox|radio|button|submit|reset)$/.test(event.target?.type || '')) return
         const submit = panelRef.current?.querySelector('[data-new-submit="true"]:not([disabled])')
         if (submit) { event.preventDefault(); submit.click() }
       }}>

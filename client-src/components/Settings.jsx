@@ -7,6 +7,7 @@ import { SettingsLibraries } from './SettingsLibraries.jsx'
 import { SettingsLive } from './SettingsLive.jsx'
 import { SettingsModels } from './SettingsModels.jsx'
 import { SettingsVideo } from './SettingsVideo.jsx'
+import { prefersReducedMotion } from '../interaction/motion.js'
 
 const TABS = [
   ['models', 'settings.tab.models', '模型'],
@@ -41,7 +42,7 @@ export function Settings({ t, initialTab = '', focusAnchor = '', focusNonce = 0,
     const timer = setTimeout(() => {
       const node = document.querySelector(`[data-settings-anchor="${focusAnchor}"]`)
       if (node && typeof node.scrollIntoView === 'function') {
-        node.scrollIntoView({ block: 'center', behavior: 'smooth' })
+        node.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
       }
     }, 80)
     return () => clearTimeout(timer)
@@ -60,7 +61,7 @@ export function Settings({ t, initialTab = '', focusAnchor = '', focusNonce = 0,
 
       <nav className="mc-settings-tabs" role="tablist" aria-label="会摘设置">
         {TABS.map(([id, key, fallback]) => (
-          <button key={id} type="button" role="tab" className="mc-settings-tab"
+          <button key={id} type="button" role="tab" className="mc-settings-tab" autoFocus={tab === id}
             aria-selected={tab === id} onClick={() => selectTab(id)}>
             {label(key, fallback)}
           </button>

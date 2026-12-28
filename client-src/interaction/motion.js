@@ -19,10 +19,12 @@ export const MOTION = {
 
 // Shared reduced-motion preference for interaction primitives that need to
 // disable springs/transitions at the JavaScript level.
+export function prefersReducedMotion() {
+  try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches } catch { return false }
+}
+
 export function useReducedMotion() {
-  const read = () => {
-    try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches } catch { return false }
-  }
+  const read = () => prefersReducedMotion()
   const [reduced, setReduced] = React.useState(read)
   React.useEffect(() => {
     let media

@@ -1,13 +1,18 @@
 {
-  "generatedAt": "2026-12-28T09:34:23.652Z",
-  "passed": 7,
+  "generatedAt": "2026-12-28T10:10:18.162Z",
+  "passed": 12,
   "checks": [
     "shortcut registry: ⌘K opens SearchSurface",
     "shortcut registry: Enter starts inline rename in the list",
     "shortcut registry: Delete opens the delete confirmation",
     "shortcut registry: ⌘C copies the selected record",
     "shortcut registry: ⌘F opens the detail find bar",
-    "shortcut registry: Esc closes the inline capture panel",
+    "near miss: Enter on an inline-capture button activates it instead of submit",
+    "help initial focus lands on the first entry, not the close button",
+    "inline capture stays mounted behind the new-capture dialog",
+    "Enter on a new-capture tab activates the tab instead of hijacking submit",
+    "Esc in NewCaptureDialog does not close the inline capture beneath it",
+    "second Esc closes the inline capture panel",
     "no browser runtime errors"
   ],
   "errors": []

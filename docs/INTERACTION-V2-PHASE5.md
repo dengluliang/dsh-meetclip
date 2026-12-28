@@ -3,7 +3,7 @@
 日期：2026-12-28  
 基线：`dde5b15`；Phase 0 `c47899f`；Phase 1 `6b5f994`；Phase 2 `a2232e8`；Phase 3 `d340e26`；Phase 4 `b13a8d6`  
 Phase 5 提交：本文件所在提交  
-版本：`@meetclip/dsh-meetclip@0.9.33`
+版本：`@meetclip/dsh-meetclip@0.9.34`
 
 ## 1. 剩余项收口
 
@@ -41,7 +41,7 @@ Phase 5 提交：本文件所在提交
 | `node build/phase2-integration-smoke.mjs` | **32 / 32** |
 | `node build/phase3-integration-smoke.mjs` | **30 / 30** |
 | `node build/phase4-integration-smoke.mjs` | **16 / 16** |
-| `node build/phase5-integration-smoke.mjs` | **7 / 7** |
+| `node build/phase5-integration-smoke.mjs` | **12 / 12** |
 
 Phase 5 浏览器验收（`evidence/phase5-integration-verify.json`）：
 
@@ -49,40 +49,42 @@ Phase 5 浏览器验收（`evidence/phase5-integration-verify.json`）：
 - 记录列表聚焦行：Enter 进入内联重命名；Delete 打开 ConfirmDialog；⌘C 复制并弹唯一 Sonner 通知。
 - SessionDetail：⌘F 打开查找条，Esc 关闭。
 - HomePage 内联采集：Esc 关闭面板。
+- UX 审查回归（B1/B2）：Enter 在关闭按钮/新建采集页签上执行按钮自身动作，不再被提交逻辑劫持；Help 初始焦点落到首个入口；NewCaptureDialog 打开时底层 CaptureInline 保持；Esc 只关上层弹窗，第二次 Esc 才关内联采集。
 
 旧 `interaction-smoke` 已退役，不再作为失败项。
 
 ## 4. 最终包体与性能（已由用户放行）
 
-生产构建：`client.js` **1,065,342 B raw / 296,734 B gzip**；`client.settings.js` **214,892 B raw / 59,251 B gzip**。  
-Phase 5 benchmark 两轮（`evidence/phase5-performance*.json`）：
+生产构建：`client.js` **1,065,741 B raw / 296,868 B gzip**；`client.settings.js` **215,137 B raw / 59,357 B gzip**。  
+Phase 5 最终 benchmark 两轮（`evidence/phase5-performance*.json`）：
 
 | 场景 | 第一轮中位数 | 第二轮中位数 |
 | --- | ---: | ---: |
-| 初始首页就绪 | 140 ms | 104 ms |
-| 搜索打开/关闭 | 31.7 / 28.0 ms | 31.9 / 27.6 ms |
-| 帮助打开/关闭 | 31.9 / 27.7 ms | 33.3 / 27.4 ms |
-| 切资料库/回首页 | 38.1 / 34.7 ms | 38.4 / 35.3 ms |
+| 初始首页就绪 | 88 ms | 86 ms |
+| 搜索打开/关闭 | 45.9 / 29.8 ms | 44.6 / 31.1 ms |
+| 帮助打开/关闭 | 43.8 / 30.0 ms | 45.1 / 30.9 ms |
+| 切资料库/回首页 | 38.6 / 34.2 ms | 38.7 / 34.3 ms |
 
 用户已明确“性能放行”，本轮不再为包体/关闭耗时做优化；build 与测试门均通过。
 
 ## 5. DSH 交付与安装
 
 - 构建：`node build/release.mjs`（重建 client、跑 460 项 Node 测试、npm pack、检查产物、生成摘要）。
-- 产物目录：`dist/release/0.9.33/`
-  - `dsh-meetclip-0.9.33.tgz`（931,432 B）
+- 产物目录：`dist/release/0.9.34/`
+  - `dsh-meetclip-0.9.34.tgz`（931,700 B）
   - `SHA256SUMS.txt`
   - `latest.json`
-- tgz SHA-256：`0fb5eb5c736be6ea7e329f20c96a344702eb84d4c8104a5298996f5ff7d1591a`
-- 安装：`plugin_manager install_bundle` 安装上述 tgz → `application: applied`、`enabled: true`、`version: 0.9.33`、`bundle: @meetclip/dsh-meetclip`；`warnings: []`。
+- tgz SHA-256：`1ac9346771a32f73eaed1a6a1f529d87212693244ccdfce08c9f9e9393cb2176`
+- 安装：`plugin_manager install_bundle` 安装上述 tgz → `application: applied`、`enabled: true`、`version: 0.9.34`、`bundle: @meetclip/dsh-meetclip`；`warnings: []`。
+- 安装后 profile 文件：`node_modules/@meetclip/dsh-meetclip/package.json` 为 `0.9.34`，其 `client.js` 含 `sidebar.panellist`。
 - 安装后实时 Slot 检查：`sidebar.panellist` occupants 为 `plugins`(order 0)、`schedules`(order 10)、**`meetclip`(order 20, active)**；`main` occupants 含 **`meetclip` active**。
 - 已连接的 DSH 桌面窗口只读目检：左侧栏可见「会摘」入口。
 
-待人工/后续：真实 DSH 页面内的面板业务流未在本轮逐项点击验证（本环境以 Slot 注册、安装 application 状态、只读窗口截图和隔离预览的真实 Chrome 测试为准）。
+待人工/后续：真实 DSH 页面内的面板业务流未在本轮逐项点击验证（本环境以 Slot 注册、安装 application 状态、只读窗口截图和隔离预览的真实 Chrome 测试为准）。UX 审查的非阻塞建议仍有：通知语义全部走 `notify.info`、部分右键专属操作缺键盘入口、交互层辅助字号 9.5–10.5px 偏小；这些不影响交付，可在后续版本继续收口。
 
 ## 6. 交付文件
 
-- 安装包：`/Users/dengluliang/Documents/直播摘录/DSH插件/dsh-meetclip-interaction-v2/dist/release/0.9.33/dsh-meetclip-0.9.33.tgz`
+- 安装包：`/Users/dengluliang/Documents/直播摘录/DSH插件/dsh-meetclip-interaction-v2/dist/release/0.9.34/dsh-meetclip-0.9.34.tgz`
 - 校验：同目录 `SHA256SUMS.txt` / `latest.json`
 - 文档：`docs/INTERACTION-V2-PHASE0..5` 与 `docs/INTERACTION-V2-PHASE5.md`
 - 浏览器证据：`evidence/interaction-layer-verify.json`、`evidence/phase2..5-integration-verify.json` 与对应截图

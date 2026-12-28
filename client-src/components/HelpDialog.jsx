@@ -18,8 +18,8 @@ export function HelpDialog({ onClose, onStart }) {
           <section>
             <h4>四个入口</h4>
             <div className="mc-help-entries">
-              {ENTRIES.map((entry) => (
-                <button key={entry.kind} type="button" onClick={() => { onClose(); onStart?.(entry.kind) }}>
+              {ENTRIES.map((entry, index) => (
+                <button key={entry.kind} type="button" autoFocus={index === 0} onClick={() => { onClose(); onStart?.(entry.kind) }}>
                   <strong>{entry.title}</strong>
                   <span>{entry.hint}</span>
                 </button>

@@ -339,7 +339,7 @@ export function RecordsBrowser({ t, statusData, onStatusRefresh }) {
 
   useShortcut((event) => {
     const active = document.activeElement
-    if (!active || !active.closest('.mc-side') || active.closest('.mc-detail')) return false
+    if (!active || !active.closest('.mc-item') || active.closest('.mc-detail')) return false
     if (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable) return false
     if (event.key === 'Delete' || event.key === 'Backspace') {
       if (!chosen.length) return false

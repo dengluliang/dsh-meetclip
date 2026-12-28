@@ -7,13 +7,14 @@
 - 设置：**设置 → 会摘**
 - 后端是原 macOS 会摘的 fork，基线与改动见 [backend/UPSTREAM.md](backend/UPSTREAM.md)
 
-## 0.9.33 交互层重构与左侧栏入口
+## 0.9.34 交互层重构与左侧栏入口
 
 发布日期：2026-12-28。
 
 - 交互层重构（Phase 0–5）：统一 Dialog / ConfirmDialog / Popover / Menu / ContextMenu / Tooltip / notify / SearchSurface / SortableStack 与 motion token；通知、菜单、弹窗、全局搜索、卡包重排全部迁入统一层，旧 `.mc-modal-layer`、自研 toast/菜单/搜索壳删除。
 - 左侧栏入口：`sidebar.panellist` 注册「会摘 MeetClip」图标入口（order 20），与 `main` 的 `meetclip` 面板对应；设置页仍在 `settings.section`。
 - 交互收口：卡包成员支持指针拖动与键盘重排，首页数字使用 NumberFlow，减弱动态下停止动画/位移；剩余业务快捷键统一收进交互层 `useShortcut` 注册表；架构守卫测试禁止业务文件直接写 modal、window keydown、第二份 Toaster 或直接引原语库。
+- UX 审查修复：Enter 不再劫持按钮/页签/关闭按钮触发提交；Dialog 的 Esc 不再穿透到底层内联采集；弹窗 opener 捕获提前，首焦点与关闭回焦可同时成立；减弱动态下的 JS 平滑滚动也改为即时。
 - 验证：Node 测试、四套真实 Chrome 验收与 render smoke 通过；详见 `docs/INTERACTION-V2-PHASE5.md`。
 
 ### 金句收藏

@@ -80,13 +80,14 @@ export function NewCaptureDialog({ t, onClose, onCreated, onSubmitted, statusDat
   }, [])
 
   function handleKeyDown(event) {
+    if (event.key !== 'Enter' || event.shiftKey) return
     const target = event.target
-    const typingLong = target && (target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
-    if (event.key === 'Enter' && !typingLong && !event.shiftKey) {
-      const submit = [...document.querySelectorAll('.mc-new-body [data-new-submit="true"]')]
-        .find((button) => !button.disabled && !button.closest('[hidden]'))
-      if (submit) { event.preventDefault(); submit.click() }
-    }
+    const tag = target?.tagName
+    if (!(tag === 'INPUT' || target?.isContentEditable)) return
+    if (/^(file|checkbox|radio|button|submit|reset)$/.test(target.type || '')) return
+    const submit = [...document.querySelectorAll('.mc-new-body [data-new-submit="true"]')]
+      .find((button) => !button.disabled && !button.closest('[hidden]'))
+    if (submit) { event.preventDefault(); submit.click() }
   }
 
   return (

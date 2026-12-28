@@ -118,7 +118,8 @@ async function pressKey(name, modifiers = 0) {
     key: name, code: key.code, windowsVirtualKeyCode: key.keyCode,
     nativeVirtualKeyCode: key.keyCode, modifiers
   }
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', ...payload })
+  const text = name === 'Enter' ? { text: '\r' } : {}
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', ...payload, ...text })
   await send('Input.dispatchKeyEvent', { type: 'keyUp', ...payload })
   await sleep(100)
 }
@@ -221,16 +222,50 @@ try {
   await pressKey('Escape')
   await waitFor(async () => (await count('.mc-findbar')) === 0, 'Esc closes find bar')
 
-  // 4. CaptureInline: Esc still closes the inline capture panel.
+  // 4. Keyboard semantics found in UX review: Enter must activate buttons,
+  // not hijack submit; Esc in a dialog must not close inline capture beneath it.
   await navigate('home', '.mc-home-plus')
   await showFeed()
   await mouseClick('[data-testid="hero-new-capture"]')
   await waitFor(async () => (await count('.mc-home-menu [role="menuitem"]')) === 4, 'hero menu opens')
   await mouseClick('.mc-home-menu [role="menuitem"]', '视频链接')
   await waitFor(async () => (await count('.mc-capture-inline')) === 1, 'inline capture opens')
+  await evaluate(`document.querySelector('.mc-capture-inline .mc-icon-button').focus()`)
+  await pressKey('Enter')
+  await waitFor(async () => (await count('.mc-capture-inline')) === 0, 'Enter activates the close button')
+  check(true, 'near miss: Enter on an inline-capture button activates it instead of submit')
+
+  await mouseClick('[data-testid="hero-new-capture"]')
+  await waitFor(async () => (await count('.mc-home-menu [role="menuitem"]')) === 4, 'hero menu opens again')
+  await mouseClick('.mc-home-menu [role="menuitem"]', '视频链接')
+  await waitFor(async () => (await count('.mc-capture-inline')) === 1, 'inline capture reopens')
+
+  await mouseClick('[aria-label="使用指南"]')
+  await waitFor(async () => (await count('.mc-ui-dialog.mc-help-dialog')) === 1, 'help opens over inline capture')
+  await waitFor(() => active('.mc-help-entries button'), 'help initial focus lands on the first entry')
+  check(true, 'help initial focus lands on the first entry, not the close button')
+  await mouseClick('.mc-help-entries button', '视频链接')
+  await waitFor(async () => (await count('.mc-ui-dialog.mc-new-modal')) === 1, 'new capture opens from help')
+  check(await count('.mc-capture-inline') === 1, 'inline capture stays mounted behind the new-capture dialog')
+
+  await evaluate(`(() => {
+    const tab = [...document.querySelectorAll('.mc-new-tabs [role="tab"]')].find((el) => el.textContent.trim() === '视频')
+    tab.focus()
+    return true
+  })()`)
+  await pressKey('Enter')
+  await waitFor(async () => evaluate(`(() => {
+    const tab = [...document.querySelectorAll('.mc-new-tabs [role="tab"]')].find((el) => el.textContent.trim() === '视频')
+    return tab?.getAttribute('aria-selected') === 'true'
+  })()`), 'Enter activates the 视频 tab')
+  check(true, 'Enter on a new-capture tab activates the tab instead of hijacking submit')
+
   await pressKey('Escape')
-  await waitFor(async () => (await count('.mc-capture-inline')) === 0, 'Esc closes inline capture')
-  check(true, 'shortcut registry: Esc closes the inline capture panel')
+  await waitFor(async () => (await count('.mc-ui-dialog.mc-new-modal')) === 0, 'Esc closes the top dialog')
+  check(await count('.mc-capture-inline') === 1, 'Esc in NewCaptureDialog does not close the inline capture beneath it')
+  await pressKey('Escape')
+  await waitFor(async () => (await count('.mc-capture-inline')) === 0, 'second Esc closes inline capture')
+  check(true, 'second Esc closes the inline capture panel')
 
   check(errors.length === 0, `no browser runtime errors${errors.length ? ': ' + errors[0] : ''}`)
   recordResult({ passed: checks.length })
