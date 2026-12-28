@@ -10,6 +10,22 @@
 // 而不是只测到占位符。
 import fs from 'node:fs'
 import vm from 'node:vm'
+import { createRequire } from 'node:module'
+
+const requireFromHere = createRequire(import.meta.url)
+let defaultReactModules = null
+
+function defaultModule(name) {
+  if (!defaultReactModules) {
+    defaultReactModules = {
+      'react/jsx-runtime': requireFromHere('react/jsx-runtime'),
+      'react-dom': requireFromHere('react-dom'),
+      'react-dom/client': requireFromHere('react-dom/client')
+    }
+  }
+  if (!(name in defaultReactModules)) throw new Error(`unexpected runtime require: ${name}`)
+  return defaultReactModules[name]
+}
 
 /**
  * 装好模块表，返回主入口与 require。
@@ -36,7 +52,7 @@ export function installModuleLoader({ react, clientFile = new URL('../client.js'
 
   const runtimeRequire = (name) => {
     if (name === 'react') return react
-    throw new Error(`unexpected runtime require: ${name}`)
+    return defaultModule(name)
   }
   runtimeRequire.async = async (spec) => {
     const fileName = String(spec).replace(/^\.\//, '')

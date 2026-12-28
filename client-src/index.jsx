@@ -5,6 +5,7 @@ import libraryCss from './libraries.css'
 import settingsSpacingCss from './settings-spacing.css'
 import updateCss from './update.css'
 import backupCss from './backup.css'
+import interactionCss from './interaction/interaction.css'
 import { MeetClipIcon } from './components/Icon.jsx'
 import { Panel } from './components/Panel.jsx'
 import { Deferred } from './components/Deferred.jsx'
@@ -12,6 +13,7 @@ import { createAgentBridge, installAgentBridge } from './lib/agent.js'
 import { registerCardReferenceSource } from './lib/cards.js'
 import { translator, zh } from './lib/i18n.js'
 import { installStyles } from './lib/styles.js'
+import { InteractionHost } from './interaction/host.jsx'
 
 export const inject = ['slots']
 
@@ -52,7 +54,7 @@ export function apply(ctx) {
   // dynamic client halves, so inject the package stylesheet explicitly.
   // 资料空间相关的样式单独一份文件：样式主表被多处并发改动，这里不再往里加。
   // 资料空间与设置页节奏各一份独立文件：主样式表被多处并发改动，这里不再往里加。
-  ctx.effect(() => installStyles(css + libraryCss + settingsSpacingCss + updateCss + backupCss))
+  ctx.effect(() => installStyles(css + libraryCss + settingsSpacingCss + updateCss + backupCss + interactionCss))
 
   function withLocale(Component) {
     return function MeetClipLocalizedView(props) {
@@ -88,6 +90,14 @@ export function apply(ctx) {
     order: 25,
     label: () => translator(locale)('settings.title')
   }, SettingsView))
+
+  // Frame-wide, click-through layer in DSH. A fresh id sits beside the
+  // shipped occupants; MeetClip gets the only Toaster + future focus guards.
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay',
+    id: 'meetclip.interaction',
+    order: 40
+  }, InteractionHost))
 
   // Optional integration: wait for the Web input-trigger pipeline instead of
   // declaring it as a hard dependency, so terminals/older shells still load.
