@@ -16,6 +16,8 @@
 - 交互收口：卡包成员支持指针拖动与键盘重排，首页数字使用 NumberFlow，减弱动态下停止动画/位移；剩余业务快捷键统一收进交互层 `useShortcut` 注册表；架构守卫测试禁止业务文件直接写 modal、window keydown、第二份 Toaster 或直接引原语库。
 - UX 审查修复：Enter 不再劫持按钮/页签/关闭按钮触发提交；Dialog 的 Esc 不再穿透到底层内联采集；弹窗 opener 捕获提前，首焦点与关闭回焦可同时成立；减弱动态下的 JS 平滑滚动也改为即时。
 - 验证：Node 测试、四套真实 Chrome 验收与 render smoke 通过；详见 `docs/INTERACTION-V2-PHASE5.md`。
+- 交互断点审计修复：0.9.34 审计的 78 条（2 P0 / 27 P1 / 49 P2）全部处理，弹窗/菜单/Popover/Tooltip/内联采集/卡包撤销条可播退场，菜单、右键与弹窗关闭后焦点回弹，Esc 逐层关闭，视图/筛选/排序/滚动状态保留，散落相机跨模式保留；E1 采用 8 张/批渐进挂载并保留性能残余说明。
+- 最终复测：`node --test tests/*.test.mjs` **522/522**；交互层夹具 23/23；真实 Chrome 专项 focus / close / state / residual / undo / pack-drag / hidden / view-motion 全部通过，Tooltip 12/12、退场时序 22/22；详见 `docs/INTERACTION-REMEDIATION-0.9.34.md`。
 
 ### 金句收藏
 
