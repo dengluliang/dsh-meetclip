@@ -1122,5 +1122,13 @@ class LinkVideoTests(unittest.TestCase):
             self.assertNotIn(["--cookies", str(path)], other)
         path.unlink(missing_ok=True)
 
+    def test_short_link_passes_disk_guard_on_a_460gb_disk_with_19gb_free(self):
+        gb = 1024**3
+        self.assertEqual(self.link._disk_reserve(460 * gb), 10 * gb)
+        self.assertTrue(self.link._disk_ok_for_usage(SimpleNamespace(total=460 * gb, free=19 * gb)))
+        self.assertFalse(self.link._disk_ok_for_usage(SimpleNamespace(total=460 * gb, free=9 * gb)))
+        self.assertEqual(self.link._disk_reserve(64 * gb), int(64 * gb * 0.10))
+        self.assertEqual(self.link._disk_reserve(4 * gb), gb)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -455,12 +455,25 @@ def preview(url: str) -> dict:
         }
 
 
+def _disk_reserve(total: int) -> int:
+    """下载前保留的余量：全盘 10%，最多 10GB，至少 1GB。
+
+    旧实现取 max(10GB, 10%)，在 460GB 磁盘上会要求 46GB 空闲，连一条
+    两分钟的视频都无法开始下载；这里给相对余量封顶，同时保留 1GB 底线。
+    """
+    return max(1024**3, min(10 * 1024**3, int(total * 0.10)))
+
+
 def _disk_ok() -> bool:
     try:
         usage = shutil.disk_usage(DATA_DIR)
-        return usage.free > max(10 * 1024**3, int(usage.total * 0.10))
+        return _disk_ok_for_usage(usage)
     except OSError:
         return True
+
+
+def _disk_ok_for_usage(usage) -> bool:
+    return usage.free > _disk_reserve(usage.total)
 
 
 def playable_media(path: Path) -> bool:

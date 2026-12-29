@@ -859,6 +859,8 @@ export function SessionDetail({ sessionId, summary, t, active = true, backendSto
     const label = stateLabels[linkJob.job_state] || linkJob.job_state
     const detailText = linkJob.job_state === 'downloading' && linkJob.downloaded_bytes
       ? ` · ${Math.round((linkJob.download_progress || 0) * 100)}%`
+      : linkJob.job_state === 'error' && linkJob.error_message
+        ? ` · ${linkJob.error_message}`
       : ''
     notices.push({ tone: linkJob.job_state === 'error' ? 'error' : 'info', text: `${label}${detailText}` })
   }

@@ -54,6 +54,11 @@ _BROWSER_WORDS = (
     "cookies database", "failed to decrypt", "keychain", "keyring", "could not copy",
     "permission denied", "unable to extract browser cookies", "operation not permitted",
 )
+_DISK_WORDS = (
+    "no space left on device", "enospc", "disk full", "disk quota exceeded",
+    "not enough space", "not enough free space", "insufficient disk", "insufficient space",
+    "磁盘空间不足", "磁盘剩余空间不足", "磁盘已满",
+)
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _REPORT = re.compile(r";?\s*please report this issue.*$", re.I | re.S)
@@ -108,6 +113,15 @@ def classify_failure(platform: str | None, raw: str, context: str = "video") -> 
     lower = text.lower()
     detail = clean_detail(text)
     platform = platform or ""
+
+    if any(word in lower for word in _DISK_WORDS):
+        return {
+            "status": "error",
+            "code": "insufficient_disk",
+            "message": "磁盘剩余空间不足，无法下载和转写这条内容。请清理磁盘后点「重试」。",
+            "action": None,
+            "detail": detail,
+        }
 
     if any(word in lower for word in _BROWSER_WORDS):
         return {

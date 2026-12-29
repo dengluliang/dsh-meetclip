@@ -50,6 +50,22 @@ class PlatformErrorTests(unittest.TestCase):
         self.assertEqual(result["status"], "login_required")
         self.assertIn("选择已登录的浏览器", result["message"])
 
+    def test_disk_full_is_not_reported_as_an_extractor_error(self):
+        result = self.errors.classify_failure(
+            "weibo", "磁盘空间不足，请清理空间后重试")
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["code"], "insufficient_disk")
+        self.assertIn("清理磁盘", result["message"])
+        self.assertIn("磁盘空间不足", result["detail"])
+        self.assertIsNone(result["action"])
+
+    def test_enospc_is_reported_as_disk_not_network(self):
+        result = self.errors.classify_failure(
+            "youtube", "ERROR: unable to write file: [Errno 28] No space left on device")
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["code"], "insufficient_disk")
+        self.assertIn("清理磁盘", result["message"])
+
     def test_live_api_block_is_friendly(self):
         result = self.errors.classify_live_api_failure(-352, "request blocked")
         self.assertEqual(result["status"], "unreachable")
